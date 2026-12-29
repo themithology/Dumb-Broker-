@@ -18,7 +18,7 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 
 ### Query params (on `/m` and `/s`)
 
-- `?langs=en,es` — filter **and** sort by language (default from `LANGS`)
+- `?langs=en,es` — filter **and** sort by language (default: **all languages**, no filter)
 - `?raw=1` — return everything unfiltered (no cleaning, no language filter)
 - `?limit=20` — cap the number of results
 - `?redirect=1` — `302` redirect to the best subtitle URL instead of returning JSON
@@ -95,7 +95,7 @@ All configuration is environment variables (copy `.env.example`):
 | `TMDB_API_KEY` | yes | TMDB v3 API key. **You provide this.** Used only for id mapping. |
 | `UPSTREAM_BASE` | no | Override the built-in keyless sources. Defaults to `opensubtitles-v3.strem.io` + `subtitles.website/stremio`. Comma-separate to add more. |
 | `TMDB_ACCESS_TOKEN` | no | TMDB v4 bearer token (alternative to `TMDB_API_KEY`). |
-| `LANGS` | no | Default language filter, comma-separated ISO 639 codes. Default `en`. |
+| `LANGS` | no | Default language filter, comma-separated ISO 639 codes. Empty (default) = **all languages**. Example: `en,es`. |
 | `PORT` / `HOST` | no | `3000` / `0.0.0.0`. |
 | `CACHE_TTL` / `TMDB_CACHE_TTL` | no | Response / id-mapping cache TTLs in seconds. |
 | `TMDB_API_BASE` | no | Override the TMDB API base (useful for testing). |

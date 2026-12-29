@@ -192,6 +192,41 @@ test('?raw=1 bypasses cleaning and returns everything', async (t) => {
   assert.equal(enCount, 7, 'all 7 English kept with ?raw=1');
 });
 
+test('default returns ALL languages when no LANGS or ?langs is set', async (t) => {
+  // Mock upstream returning English + French subtitles.
+  const up = http.createServer((req, res) => {
+    if (req.url.startsWith('/subtitles/movie/tt1234567.json')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        subtitles: [
+          { id: 'a1', url: 'https://example.com/a1.srt', lang: 'en', releaseName: 'BluRay' },
+          { id: 'a2', url: 'https://example.com/a2.srt', lang: 'fr', releaseName: 'WEB-DL' },
+        ],
+      }));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  const upPort = await new Promise((r) => up.listen(0, '127.0.0.1', () => r(up.address().port)));
+  const tmdb = await startMockTmdb();
+  // No LANGS set -> default should return all languages.
+  const env = {
+    PORT: '4109',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${upPort}`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.close(); tmdb.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/m/550`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.count, 2, 'both English and French returned by default');
+  const langs = body.subtitles.map((s) => s.lang).sort();
+  assert.deepEqual(langs, ['en', 'fr']);
+});
+
 test('cleaning keeps only top 5 per language and reports raw_count', async (t) => {
   // Mock upstream returning 7 English + 3 French subtitles.
   const up = http.createServer((req, res) => {

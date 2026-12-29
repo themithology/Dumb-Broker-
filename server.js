@@ -37,7 +37,9 @@ const CONFIG = {
     .split(',')
     .map((s) => s.trim().replace(/\/manifest\.json$/, '').replace(/\/+$/, ''))
     .filter(Boolean),
-  LANGS: (process.env.LANGS || 'en')
+  // Default to ALL languages (empty = no language filter). Set LANGS to
+  // restrict the default, e.g. LANGS=en,es. ?langs= on the request overrides this.
+  LANGS: (process.env.LANGS || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
@@ -453,7 +455,7 @@ h1{margin-bottom:4px}h2{margin-top:28px}a{color:#3b82f6}</style></head><body>
 <pre>GET /m/:id                          movie subtitles  (TMDB id or tt... IMDb id)
 GET /s/:id/:season/:episode         episode subtitles</pre>
 <h2>Query params</h2>
-<pre>?langs=en,es     filter/sort by languages (default from LANGS)
+<pre>?langs=en,es     filter/sort by languages (default: all languages)
 ?raw=1          return everything unfiltered (no cleaning, no lang filter)
 ?limit=20       cap the total number of results
 ?redirect=1    302 redirect to the best subtitle URL instead of JSON</pre>
