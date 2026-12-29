@@ -34,29 +34,7 @@ const out = lines.join('\n');
 console.log(out);
 fs.writeFileSync('tmdb-probe.txt', out);
 
-// Report pass/fail but always exit 0 so the results file gets committed.
+// Report pass/fail. The workflow commits tmdb-probe.txt to the branch.
 const full = lines.join('\n');
 const ok = /\[200\].*movie\/550\/external_ids[\s\S]*?"imdb_id"\s*:\s*"tt/.test(full);
 console.log(ok ? '\nPASS: TMDB key works - imdb_id returned' : '\nFAIL: TMDB key did not return a valid imdb_id');
-
-// Upload results to a gist so they're readable regardless of branch state.
-try {
-  const r = await fetch('https://api.github.com/gists', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ description: 'tmdb probe', public: false, files: { 'results.txt': { content: full + '\n' + (ok ? 'PASS' : 'FAIL') } } }),
-  });
-  if (r.ok) {
-    const g = await r.json();
-    console.log(`gist: ${g.html_url}`);
-    fs.writeFileSync('gist-url.txt', g.html_url);
-  } else {
-    console.log(`gist upload failed: HTTP ${r.status}`);
-  }
-} catch (e) {
-  console.log(`gist upload error: ${e.message}`);
-}
