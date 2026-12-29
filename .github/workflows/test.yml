@@ -30,6 +30,19 @@ jobs:
           UPSTREAM_BASE: https://opensubtitles-v3.strem.io,https://subtitles.website/stremio
         run: node test/live.mjs
 
+  # Test the real TMDB key against the API (key passed via repo secret, never committed).
+  tmdb-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe TMDB key
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: node test/probe-tmdb.mjs
+
   # Verify the deployment zip builds with files at the zip root.
   zip:
     runs-on: ubuntu-latest
