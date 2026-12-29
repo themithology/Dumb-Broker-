@@ -30,7 +30,9 @@ const CONFIG = {
   TMDB_API_KEY: process.env.TMDB_API_KEY || '',
   TMDB_ACCESS_TOKEN: process.env.TMDB_ACCESS_TOKEN || '', // v4 bearer token
   TMDB_API_BASE: (process.env.TMDB_API_BASE || 'https://api.themoviedb.org/3').replace(/\/+$/, ''),
-  UPSTREAM_BASE: (process.env.UPSTREAM_BASE || '')
+  // Default to two keyless Stremio subtitle addons (no key, no config needed).
+  // Override with UPSTREAM_BASE env var to add/remove sources.
+  UPSTREAM_BASE: (process.env.UPSTREAM_BASE || 'https://opensubtitles-v3.strem.io,https://subtitles.website/stremio')
     .split(',')
     .map((s) => s.trim().replace(/\/manifest\.json$/, '').replace(/\/+$/, ''))
     .filter(Boolean),

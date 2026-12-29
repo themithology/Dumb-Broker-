@@ -4,9 +4,8 @@ A small, **dependency-free Node.js** server that serves subtitle lists keyed by 
 Built from the SubRanker architecture (upstream Stremio subtitle addons) but exposed as a
 clean HTTP API for a Pterodactyl panel — no build step, no native modules, `node server.js` is enough.
 
-No paid sources, no subtitle API keys: the subtitle list comes from the keyless upstream
-Stremio addon(s) you point `UPSTREAM_BASE` at. The only key needed is `TMDB_API_KEY`, which is
-for TMDB→IMDb id mapping, not for subtitles.
+No paid sources, no subtitle API keys: the two keyless subtitle sources are built into the
+code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping, not for subtitles.
 
 ## Endpoints
 
@@ -77,12 +76,14 @@ All configuration is environment variables (copy `.env.example`):
 | Var | Required | Description |
 |---|---|---|
 | `TMDB_API_KEY` | yes | TMDB v3 API key. **You provide this.** Used only for id mapping. |
-| `UPSTREAM_BASE` | yes | One or more keyless Stremio subtitle addon base URLs (no `/manifest.json`). Comma-separated. |
+| `UPSTREAM_BASE` | no | Override the built-in keyless sources. Defaults to `opensubtitles-v3.strem.io` + `subtitles.website/stremio`. Comma-separate to add more. |
 | `TMDB_ACCESS_TOKEN` | no | TMDB v4 bearer token (alternative to `TMDB_API_KEY`). |
 | `LANGS` | no | Default language filter, comma-separated ISO 639 codes. Default `en`. |
 | `PORT` / `HOST` | no | `3000` / `0.0.0.0`. |
 | `CACHE_TTL` / `TMDB_CACHE_TTL` | no | Response / id-mapping cache TTLs in seconds. |
 | `TMDB_API_BASE` | no | Override the TMDB API base (useful for testing). |
+
+**You only need to set `TMDB_API_KEY`.** The two keyless subtitle sources are built in.
 
 ## Run locally
 
@@ -104,8 +105,8 @@ addon so id-mapping, normalization, and the proxy guards are exercised without n
 ## Pterodactyl deployment
 
 - **Application**: Node.js, **Startup**: `node server.js`, **Port**: the port you set in `PORT`.
-- **Env**: add `TMDB_API_KEY` and `UPSTREAM_BASE` in the panel's environment variables.
-  Do **not** commit `.env`.
+- **Env**: add only `TMDB_API_KEY` in the panel's environment variables. The subtitle sources
+  are built into the code — no `UPSTREAM_BASE` needed. Do **not** commit `.env`.
 
 ## Notes
 
