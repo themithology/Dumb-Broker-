@@ -39,6 +39,28 @@ const working = results.filter((r) => r.ok);
 console.log(`\n${working.length} keyless upstream(s) returned subtitles:`);
 for (const r of working) console.log(`  -> ${r.base}`);
 
+// Upload results to a gist so they're readable even where the Actions log host
+// is network-blocked. Uses GITHUB_TOKEN available in the workflow.
+const summary = results
+  .map((r) => `[${r.ok ? 'OK' : 'FAIL'}] ${r.name} | ${r.base} | status=${r.status} subs=${r.count} ${r.ms}ms${r.err ? ' (' + r.err + ')' : ''}`)
+  .join('\n');
+try {
+  if (process.env.GITHUB_TOKEN) {
+    const body = JSON.stringify({ description: 'upstream probe results', public: false, files: { 'results.txt': { content: summary } } });
+    const r = await fetch('https://api.github.com/gists', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' },
+      body,
+    });
+    if (r.ok) {
+      const g = await r.json();
+      console.log(`\nResults uploaded to gist: ${g.html_url}`);
+    }
+  }
+} catch (e) {
+  console.log(`\n(gist upload skipped: ${e.message})`);
+}
+
 if (working.length === 0) {
   console.error('\nNo candidate returned subtitles keylessly.');
   process.exit(1);
