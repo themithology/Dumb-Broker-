@@ -33,3 +33,12 @@ for (const t of TESTS) {
 const out = lines.join('\n');
 console.log(out);
 fs.writeFileSync('tmdb-probe.txt', out);
+
+// Fail the job if the key did not return a valid imdb_id for movie/550.
+const full = lines.join('\n');
+const ok = /\[200\].*movie\/550\/external_ids[\s\S]*?"imdb_id"\s*:\s*"tt/.test(full);
+if (!ok) {
+  console.error('\nFAIL: TMDB key did not return a valid imdb_id');
+  process.exit(1);
+}
+console.log('\nPASS: TMDB key works - imdb_id returned');
