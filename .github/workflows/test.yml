@@ -30,6 +30,17 @@ jobs:
           UPSTREAM_BASE: https://opensubtitles-v3.strem.io
         run: node test/live.mjs
 
+  # Probe candidate keyless upstream addons to find a non-rate-limited fallback.
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe keyless upstream candidates
+        run: node test/probe-upstreams.mjs
+
   # Verify the deployment zip builds with files at the zip root.
   zip:
     runs-on: ubuntu-latest
