@@ -1,0 +1,16 @@
+
+=== Game of Thrones S01E01 (tt0944947) ===
+  [OK  ] opensubtitles-v3.strem.io  status=200 subs=464 705ms keys=subtitles,cacheMaxAge,staleRevalidate,staleError
+  [OK  ] subtitles.website          status=200 subs=50 711ms keys=subtitles
+
+=== Breaking Bad S01E01 (tt0460681) ===
+  [OK  ] opensubtitles-v3.strem.io  status=200 subs=232 326ms keys=subtitles,cacheMaxAge,staleRevalidate,staleError
+  [OK  ] subtitles.website          status=200 subs=50 805ms keys=subtitles
+
+=== Lost S01E01 (tt0306414) ===
+  [OK  ] opensubtitles-v3.strem.io  status=200 subs=157 327ms keys=subtitles,cacheMaxAge,staleRevalidate,staleError
+  [OK  ] subtitles.website          status=200 subs=50 385ms keys=subtitles
+
+=== True Detective S01E01 (tt1439629) ===
+  [OK  ] opensubtitles-v3.strem.io  status=200 subs=102 326ms keys=subtitles,cacheMaxAge,staleRevalidate,staleError
+  [OK  ] subtitles.website          status=200 subs=50 199ms keys=subtitles
