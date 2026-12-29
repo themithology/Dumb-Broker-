@@ -197,7 +197,9 @@ function shortName(base) {
 async function tmdbToImdb(tmdbId, kind) {
   const cacheKey = `tmdb:${kind}:${tmdbId}`;
   const cached = TMDB_CACHE.get(cacheKey);
-  if (cached !== undefined) return cached; // may be null
+  if (cached !== undefined) {
+    return cached.imdb ? { imdb: cached.imdb, error: null } : { imdb: null, error: cached.error };
+  }
 
   const media = kind === 'series' ? 'tv' : 'movie';
   // The /external_ids endpoint is the correct, dedicated way to get imdb_id
@@ -212,16 +214,25 @@ async function tmdbToImdb(tmdbId, kind) {
   try {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
     if (!res.ok) {
-      TMDB_CACHE.set(cacheKey, null);
-      return null;
+      const reason = res.status === 401 || res.status === 403
+        ? 'TMDB API key missing or invalid (401/403) — check TMDB_API_KEY'
+        : `TMDB API error: HTTP ${res.status}`;
+      TMDB_CACHE.set(cacheKey, { imdb: null, error: reason });
+      return { imdb: null, error: reason };
     }
     const data = await res.json();
     const imdb = data && /^tt/.test(data.imdb_id || '') ? data.imdb_id : null;
-    TMDB_CACHE.set(cacheKey, imdb);
-    return imdb;
-  } catch {
-    TMDB_CACHE.set(cacheKey, null);
-    return null;
+    if (!imdb) {
+      const reason = 'TMDB returned no imdb_id for this id';
+      TMDB_CACHE.set(cacheKey, { imdb: null, error: reason });
+      return { imdb: null, error: reason };
+    }
+    TMDB_CACHE.set(cacheKey, { imdb, error: null });
+    return { imdb, error: null };
+  } catch (e) {
+    const reason = `TMDB request failed: ${e.message}`;
+    TMDB_CACHE.set(cacheKey, { imdb: null, error: reason });
+    return { imdb: null, error: reason };
   }
 }
 
@@ -368,9 +379,9 @@ async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
   const cached = RESP_CACHE.get(cacheKey);
   if (cached) return send(res, 200, cached);
 
-  const imdb = await tmdbToImdb(tmdbId, kind);
+  const { imdb, error } = await tmdbToImdb(tmdbId, kind);
   if (!imdb) {
-    return send(res, 404, { error: 'tmdb id not found or has no imdb_id', tmdb_id: tmdbId });
+    return send(res, 404, { error: error || 'tmdb id not found or has no imdb_id', tmdb_id: tmdbId });
   }
 
   const path = upstreamPath(kind, imdb, season, episode);
