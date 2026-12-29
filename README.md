@@ -1,6 +1,6 @@
 # Subtitles API
 
-A small, **dependency-free Node.js** server that serves subtitle lists keyed by **TMDB id**.
+A small, **dependency-free Node.js** server that serves subtitle lists keyed by **TMDB id or IMDb id**.
 Built from the SubRanker architecture (upstream Stremio subtitle addons) but exposed as a
 clean HTTP API for a Pterodactyl panel — no build step, no native modules, `node server.js` is enough.
 
@@ -11,15 +11,15 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 
 | Route | Description |
 |---|---|
-| `GET /m/:tmdbId` | Movie subtitles for a TMDB movie id |
-| `GET /s/:tmdbId/:season/:episode` | Episode subtitles for a TMDB series id |
+| `GET /m/:id` | Movie subtitles — `:id` is a TMDB id (`550`) **or** an IMDb id (`tt0137523`) |
+| `GET /s/:id/:season/:episode` | Episode subtitles — `:id` is a TMDB id **or** an IMDb id |
 | `GET /health` | Liveness check → `{ "ok": true }` |
 | `GET /d?u=URL` | Generic SSRF-guarded subtitle proxy |
 
 ### Query params (on `/m` and `/s`)
 
 - `?langs=en,es` — filter **and** sort by language (default from `LANGS`)
-- `?all=1` — ignore the language filter, return everything
+- `?raw=1` — return everything unfiltered (no cleaning, no language filter)
 - `?limit=20` — cap the number of results
 - `?redirect=1` — `302` redirect to the best subtitle URL instead of returning JSON
 
@@ -29,6 +29,7 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 {
   "tmdb_id": 550,
   "imdb_id": "tt0133093",
+  "input_id": "550",
   "type": "movie",
   "season": null,
   "episode": null,
@@ -49,6 +50,8 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 }
 ```
 
+`tmdb_id` is `null` when you pass an IMDb id (`input_id` shows what you sent).
+
 ### Cleaning (built-in)
 
 By default the response is **cleaned**: after merging all sources, the server keeps
@@ -56,7 +59,7 @@ only the **top 5 subtitles per language** and discards the rest (upstreams alrea
 by rating/popularity, so the best 5 per language are kept). `raw_count` shows how many
 were found before cleaning; `count` is what's returned after.
 
-- `?all=1` — bypass cleaning, return everything raw.
+- `?raw=1` — bypass cleaning and language filter, return everything raw.
 - `?langs=en,es` — restrict to these languages (cleaning still applies).
 - `?limit=20` — cap the total number returned.
 - `SUBS_PER_LANG` env var — change the per-language cap (default `5`).

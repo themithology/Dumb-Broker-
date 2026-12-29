@@ -4,11 +4,12 @@
  * A small, dependency-free Node.js server that exposes subtitle search as a
  * clean HTTP API keyed by TMDB id:
  *
- *   GET /m/:tmdbId                       -> movie subtitles
- *   GET /s/:tmdbId/:season/:episode      -> episode subtitles
+ *   GET /m/:id                        -> movie subtitles  (:id = TMDB id or IMDb id)
+ *   GET /s/:id/:season/:episode      -> episode subtitles (:id = TMDB id or IMDb id)
  *
  * Flow:
- *   1. TMDB id  -> IMDb id   (TMDB API, key you provide)
+ *   1. id  -> IMDb id   (TMDB API, key you provide — skipped if the id is
+ *                       already an IMDb id like tt0137523)
  *   2. IMDb id  -> subtitle list  (a "Stremio subtitle addon" you point at,
  *                                  via UPSTREAM_BASE — keyless)
  *   3. normalize + filter by language, return JSON
@@ -296,7 +297,7 @@ async function fetchUpstreams(path) {
 // 3. Language filtering / sorting
 // --------------------------------------------------------------------------
 function parseLangs(u) {
-  if (u.searchParams.get('all') === '1') return [];
+  if (u.searchParams.get('raw') === '1') return [];
   const q = u.searchParams.get('langs');
   if (q) return q.split(',').map((s) => normLang(s.trim())).filter(Boolean);
   return CONFIG.LANGS.map(normLang);
@@ -374,14 +375,26 @@ async function handleProxy(req, res, u) {
 // --------------------------------------------------------------------------
 // Main request handler
 // --------------------------------------------------------------------------
-async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
-  const cacheKey = `resp:${kind}:${tmdbId}:${season ?? ''}:${episode ?? ''}:${u.search}`;
+async function handleMedia(req, res, u, kind, id, season, episode) {
+  const cacheKey = `resp:${kind}:${id}:${season ?? ''}:${episode ?? ''}:${u.search}`;
   const cached = RESP_CACHE.get(cacheKey);
   if (cached) return send(res, 200, cached);
 
-  const { imdb, error } = await tmdbToImdb(tmdbId, kind);
+  // If the id is already an IMDb id (tt...), use it directly — no TMDB call needed.
+  const isImdb = /^tt\d+$/.test(id);
+  let imdb, error, tmdbId;
+  if (isImdb) {
+    imdb = id;
+    error = null;
+    tmdbId = null;
+  } else {
+    const res = await tmdbToImdb(id, kind);
+    imdb = res.imdb;
+    error = res.error;
+    tmdbId = id;
+  }
   if (!imdb) {
-    return send(res, 404, { error: error || 'tmdb id not found or has no imdb_id', tmdb_id: tmdbId });
+    return send(res, 404, { error: error || 'tmdb id not found or has no imdb_id', tmdb_id: tmdbId, imdb_id: null });
   }
 
   const path = upstreamPath(kind, imdb, season, episode);
@@ -396,8 +409,8 @@ async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
   }
 
   // Clean: keep only the top N subtitles per language, discard the rest.
-  // ?all=1 bypasses cleaning and returns everything.
-  if (u.searchParams.get('all') !== '1') {
+  // ?raw=1 bypasses cleaning and returns everything unfiltered.
+  if (u.searchParams.get('raw') !== '1') {
     const cleaned = cleanSubtitles(subs, CONFIG.SUBS_PER_LANG);
     subs = cleaned.subtitles;
   }
@@ -408,6 +421,7 @@ async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
   const body = JSON.stringify({
     tmdb_id: tmdbId,
     imdb_id: imdb,
+    input_id: id,
     type: kind,
     season: season ?? null,
     episode: episode ?? null,
@@ -433,20 +447,20 @@ function landingHtml() {
 code{background:#f1f1f4;padding:2px 6px;border-radius:4px}pre{background:#0d1117;color:#e6edf3;padding:14px;border-radius:8px;overflow:auto}
 h1{margin-bottom:4px}h2{margin-top:28px}a{color:#3b82f6}</style></head><body>
 <h1>Subtitles API</h1>
-<p>Search subtitles by TMDB id. Results are normalized to
+<p>Search subtitles by TMDB id or IMDb id. Results are normalized to
 <code>{ id, url, lang, release, fileName, source }</code>.</p>
 <h2>Endpoints</h2>
-<pre>GET /m/:tmdbId                         movie subtitles
-GET /s/:tmdbId/:season/:episode        episode subtitles</pre>
+<pre>GET /m/:id                          movie subtitles  (TMDB id or tt... IMDb id)
+GET /s/:id/:season/:episode         episode subtitles</pre>
 <h2>Query params</h2>
 <pre>?langs=en,es     filter/sort by languages (default from LANGS)
-?all=1          ignore cleaning + language filter, return everything raw
+?raw=1          return everything unfiltered (no cleaning, no lang filter)
 ?limit=20       cap the total number of results
 ?redirect=1    302 redirect to the best subtitle URL instead of JSON</pre>
 <p>By default the response is <b>cleaned</b>: only the <b>top 5 subtitles per
 language</b> are kept (upstreams rank by rating/popularity), everything else is
 discarded. Response includes <code>raw_count</code> (found) and <code>count</code>
-(kept after cleaning).</p>
+(kept after cleaning). Use <code>?raw=1</code> to get the full list.</p>
 <h2>Helpers</h2>
 <pre>GET /d?u=URL       generic SSRF-guarded subtitle proxy
 GET /health        { "ok": true }</pre>
@@ -472,10 +486,11 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/d' || p === '/download') return handleProxy(req, res, u);
 
-    let m = p.match(/^\/m\/(\d+)\/?$/);
+    // Accept both TMDB ids (digits) and IMDb ids (tt...).
+    let m = p.match(/^\/m\/((?:tt\d+)|\d+)\/?$/);
     if (m) return handleMedia(req, res, u, 'movie', m[1]);
 
-    m = p.match(/^\/s\/(\d+)\/(\d+)\/(\d+)\/?$/);
+    m = p.match(/^\/s\/((?:tt\d+)|\d+)\/(\d+)\/(\d+)\/?$/);
     if (m) return handleMedia(req, res, u, 'series', m[1], Number(m[2]), Number(m[3]));
 
     return send(res, 404, {

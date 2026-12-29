@@ -135,6 +135,63 @@ test('GET /s/:tmdbId/:s/:e returns episode subtitles', async (t) => {
   assert.equal(body.subtitles[0].url, 'https://example.com/s1.srt');
 });
 
+test('GET /m/:imdbId accepts an IMDb id directly (no TMDB call)', async (t) => {
+  const up = await startMockUpstream();
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4107',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+
+  // tt1234567 is the IMDb id the mock upstream expects.
+  const r = await fetch(`http://127.0.0.1:${srv.port}/m/tt1234567?langs=en`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.input_id, 'tt1234567');
+  assert.equal(body.imdb_id, 'tt1234567');
+  assert.equal(body.tmdb_id, null, 'tmdb_id is null for IMDb input');
+  assert.equal(body.count, 1);
+  assert.equal(body.subtitles[0].url, 'https://example.com/a1.srt');
+});
+
+test('?raw=1 bypasses cleaning and returns everything', async (t) => {
+  // Mock upstream returning 7 English + 3 French subtitles.
+  const up = http.createServer((req, res) => {
+    if (req.url.startsWith('/subtitles/movie/tt1234567.json')) {
+      const subs = [];
+      for (let i = 0; i < 7; i++) subs.push({ id: `en${i}`, url: `https://example.com/en${i}.srt`, lang: 'en', releaseName: `EN${i}` });
+      for (let i = 0; i < 3; i++) subs.push({ id: `fr${i}`, url: `https://example.com/fr${i}.srt`, lang: 'fr', releaseName: `FR${i}` });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ subtitles: subs }));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  const upPort = await new Promise((r) => up.listen(0, '127.0.0.1', () => r(up.address().port)));
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4108',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${upPort}`,
+    LANGS: 'en,fr',
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.close(); tmdb.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/m/550?langs=en,fr&raw=1`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.raw_count, 10);
+  assert.equal(body.count, 10, '?raw=1 returns all 10 without cleaning');
+  const enCount = body.subtitles.filter((s) => s.lang === 'en').length;
+  assert.equal(enCount, 7, 'all 7 English kept with ?raw=1');
+});
+
 test('cleaning keeps only top 5 per language and reports raw_count', async (t) => {
   // Mock upstream returning 7 English + 3 French subtitles.
   const up = http.createServer((req, res) => {
