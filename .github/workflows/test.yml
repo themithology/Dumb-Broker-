@@ -33,13 +33,22 @@ jobs:
   # Probe candidate keyless upstream addons to find a non-rate-limited fallback.
   probe:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Probe keyless upstream candidates
-        run: node test/probe-upstreams.mjs
+        run: node test/probe-upstreams.mjs | tee probe-results.txt
+      - name: Commit probe results to branch
+        run: |
+          git config user.email "agent@arena.local"
+          git config user.name "agent"
+          git add probe-results.txt
+          git commit -m "chore: upstream probe results" || echo "no changes to commit"
+          git push
 
   # Verify the deployment zip builds with files at the zip root.
   zip:
