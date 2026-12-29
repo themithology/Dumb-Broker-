@@ -1,17 +1,17 @@
 Probing 4 candidates for tt0133093
 
-[OK  ] opensubtitles-v3.strem.io    https://opensubtitles-v3.strem.io          status=200 subs=240 465ms
-[FAIL] stremio-community-subtitles  https://stremio-community-subtitles.top    status=404 subs=0 489ms  (HTTP 404)
-[FAIL] aiostream-subtitles          https://aiostream-subtitles.stremio.com    status=0 subs=0 98ms  (fetch failed)
-[FAIL] subsource (web path)         https://api.subsource.net                  status=404 subs=0 737ms  (HTTP 404)
+[OK  ] opensubtitles-v3.strem.io    https://opensubtitles-v3.strem.io          status=200 subs=240 114ms
+[FAIL] stremio-community-subtitles  https://stremio-community-subtitles.top    status=404 subs=0 436ms  (HTTP 404)
+[FAIL] aiostream-subtitles          https://aiostream-subtitles.stremio.com    status=0 subs=0 70ms  (fetch failed)
+[FAIL] subsource (web path)         https://api.subsource.net                  status=404 subs=0 289ms  (HTTP 404)
 
 1 keyless upstream(s) returned subtitles:
   -> https://opensubtitles-v3.strem.io
 Probing 3 direct keyless sources for tt0133093
 
-[OK  ] subtitles.website (stremio endpoint) status=200 subs=50 652ms
-[OK  ] subtitles.website (strapi search)  status=200 subs=3 603ms
-[OK  ] opensubtitles-v3.strem.io (baseline) status=200 subs=240 119ms
+[OK  ] subtitles.website (stremio endpoint) status=200 subs=50 2139ms
+[OK  ] subtitles.website (strapi search)  status=200 subs=3 2087ms
+[OK  ] opensubtitles-v3.strem.io (baseline) status=200 subs=240 1550ms
 
 3 keyless non-rate-limited source(s) returned subtitles:
   -> subtitles.website (stremio endpoint): https://subtitles.website/stremio/subtitles/movie/tt0133093.json
