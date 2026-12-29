@@ -1,0 +1,17 @@
+{
+  "name": "dumb-broker-subtitles-api",
+  "version": "1.0.0",
+  "description": "Dependency-free Node.js API that serves subtitle lists keyed by TMDB id (movie / episode).",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {},
+  "license": "MIT"
+}
