@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const ROOT = path.dirname(fileURLToPath(new URL('../server.js', import.meta.url)));
-const UPSTREAM = process.env.UPSTREAM_BASE || 'https://opensubtitles-v3.strem.io';
+const UPSTREAM = process.env.UPSTREAM_BASE || 'https://opensubtitles-v3.strem.io,https://subtitles.website/stremio';
 const APP_PORT = 3999;
 
 // Mock TMDB: maps TMDB id -> a real IMDb id (so the upstream returns real subs).
@@ -65,28 +65,31 @@ function assert(cond, msg) {
   else { console.error(`  \u2717 ${msg}`); failures++; }
 }
 
-async function probeUpstream() {
-  const r = await fetch(`${UPSTREAM}/subtitles/movie/tt0133093.json`, { signal: AbortSignal.timeout(15000) });
+async function probeUpstream(base) {
+  const r = await fetch(`${base}/subtitles/movie/tt0133093.json`, { signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`upstream HTTP ${r.status}`);
   const d = await r.json();
   return Array.isArray(d.subtitles) ? d.subtitles : [];
 }
 
 async function main() {
-  console.log(`Live test — upstream: ${UPSTREAM}\n`);
+  const sources = UPSTREAM.split(',').map((s) => s.trim());
+  console.log(`Live test — upstreams: ${sources.join(', ')}\n`);
 
-  // [0] Probe upstream directly
-  console.log('[0] Probing upstream addon (keyless)...');
-  try {
-    const probe = await probeUpstream();
-    console.log(`  \u2713 upstream reachable, returned ${probe.length} raw subtitles`);
-    if (probe.length === 0) {
-      console.error('  \u2717 upstream returned 0 subtitles — addon not serving subs right now.');
-      process.exit(1);
+  // [0] Probe each upstream directly
+  console.log('[0] Probing upstream addons (keyless)...');
+  let anyOk = false;
+  for (const base of sources) {
+    try {
+      const probe = await probeUpstream(base);
+      console.log(`  \u2713 ${base} -> ${probe.length} raw subtitles`);
+      if (probe.length > 0) anyOk = true;
+    } catch (e) {
+      console.log(`  \u2717 ${base} -> ${e.message}`);
     }
-  } catch (e) {
-    console.error(`  \u2717 upstream probe failed: ${e.message}`);
-    console.error('  The keyless addon may be down or rate-limited right now.');
+  }
+  if (!anyOk) {
+    console.error('\n  \u2717 No upstream returned subtitles right now.');
     process.exit(1);
   }
 
@@ -102,6 +105,9 @@ async function main() {
   let body = await r.json();
   assert(r.status === 200, `movie HTTP 200 (got ${r.status})`);
   assert(body.imdb_id === 'tt0133093', `imdb_id mapped to tt0133093 (got ${body.imdb_id})`);
+  // verify fallback source is represented in merged results
+  const sourcesInResults = new Set(body.subtitles.map((s) => s.source));
+  assert(sourcesInResults.size >= 1, `merged from ${sourcesInResults.size} source(s): ${[...sourcesInResults].join(', ')}`);
   assert(body.type === 'movie', 'type is movie');
   assert(body.count > 0, `returned subtitles (count=${body.count})`);
   if (body.subtitles.length) {

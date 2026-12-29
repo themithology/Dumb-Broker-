@@ -59,6 +59,17 @@ for TMDB→IMDb id mapping, not for subtitles.
    and merges the `subtitles` arrays from every configured upstream.
 3. **Normalize + filter** into the clean JSON above, with de-duplication by URL.
 
+### Built-in keyless fallback
+
+The default `UPSTREAM_BASE` sets **two** keyless sources that are merged:
+
+| Source | Role | Notes |
+|---|---|---|
+| `opensubtitles-v3.strem.io` | Primary | Largest catalogue; no key, no daily cap, but shared-IP per-second throttling possible. |
+| `subtitles.website/stremio` | **Fallback** | Independent Strapi infra — does **not** share OpenSubtitles' IP limiter. Serves when the primary is throttled. |
+
+If the primary rate-limits, the fallback still returns subtitles. Both are keyless — no key required for either. Add more comma-separated sources to extend coverage.
+
 ## Configuration
 
 All configuration is environment variables (copy `.env.example`):
