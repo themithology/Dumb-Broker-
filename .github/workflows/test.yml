@@ -1,0 +1,52 @@
+name: test
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+
+jobs:
+  # Offline unit tests: mocked TMDB + mocked upstream, no network needed.
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  # Live integration test: real keyless upstream addon, real subtitles.
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run live integration test (real keyless upstream)
+        env:
+          # Keyless Stremio subtitle addon — no key needed.
+          UPSTREAM_BASE: https://opensubtitles-v3.strem.io
+        run: node test/live.mjs
+
+  # Verify the deployment zip builds with files at the zip root.
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build deployment zip
+        run: |
+          zip -q -j dumb-broker-subtitles-api.zip server.js package.json .env.example README.md .gitignore
+      - name: Verify zip structure (files at root, no folder)
+        run: |
+          unzip -l dumb-broker-subtitles-api.zip
+          # Fail if any entry has a directory prefix (i.e. files inside a folder)
+          if unzip -Z1 dumb-broker-subtitles-api.zip | grep -E '/'; then
+            echo "::error::Zip contains entries inside folders"
+            exit 1
+          fi
+          echo "Zip structure OK: all files at root"
