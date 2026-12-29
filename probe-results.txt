@@ -1,0 +1,9 @@
+Probing 4 candidates for tt0133093
+
+[OK  ] opensubtitles-v3.strem.io    https://opensubtitles-v3.strem.io          status=200 subs=240 184ms
+[FAIL] stremio-community-subtitles  https://stremio-community-subtitles.top    status=404 subs=0 441ms  (HTTP 404)
+[FAIL] aiostream-subtitles          https://aiostream-subtitles.stremio.com    status=0 subs=0 98ms  (fetch failed)
+[FAIL] subsource (web path)         https://api.subsource.net                  status=404 subs=0 353ms  (HTTP 404)
+
+1 keyless upstream(s) returned subtitles:
+  -> https://opensubtitles-v3.strem.io
