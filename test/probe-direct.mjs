@@ -7,14 +7,16 @@ const IMDB = 'tt0133093'; // The Matrix
 
 const CANDIDATES = [
   {
-    name: 'yifysubtitles (movie-imdb HTML)',
-    kind: 'html',
-    url: `https://www.yifysubtitles.com/movie-imdb/${IMDB}`,
-    check: (body) => {
-      // subtitle download links look like /subtitle/<slug>.zip
-      const matches = [...body.matchAll(/\/subtitle\/[a-z0-9-]+\.zip/gi)];
-      return matches.length;
-    },
+    name: 'subtitles.website (stremio endpoint)',
+    kind: 'json',
+    url: `https://subtitles.website/stremio/subtitles/movie/${IMDB}.json`,
+    check: (data) => (Array.isArray(data.subtitles) ? data.subtitles.length : 0),
+  },
+  {
+    name: 'subtitles.website (strapi search)',
+    kind: 'json',
+    url: `https://subtitles.website/strapi/api/search/subtitles?imdb=${IMDB}&language=en`,
+    check: (data) => (Array.isArray(data.data) ? data.data.length : 0),
   },
   {
     name: 'opensubtitles-v3.strem.io (baseline)',
