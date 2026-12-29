@@ -30,26 +30,6 @@ jobs:
           UPSTREAM_BASE: https://opensubtitles-v3.strem.io,https://subtitles.website/stremio
         run: node test/live.mjs
 
-  # Diagnose series/TV subtitle endpoints.
-  probe-series:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Probe series endpoints
-        run: node test/probe-series.mjs
-      - name: Commit probe results
-        run: |
-          git config user.email "agent@arena.local"
-          git config user.name "agent"
-          git add series-probe.txt
-          git commit -m "chore: series probe results" || echo "no changes"
-          git push
-
   # Verify the deployment zip builds with files at the zip root.
   zip:
     runs-on: ubuntu-latest

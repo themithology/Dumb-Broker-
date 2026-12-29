@@ -199,7 +199,10 @@ async function tmdbToImdb(tmdbId, kind) {
   if (cached !== undefined) return cached; // may be null
 
   const media = kind === 'series' ? 'tv' : 'movie';
-  const base = `${CONFIG.TMDB_API_BASE}/${media}/${encodeURIComponent(tmdbId)}`;
+  // The /external_ids endpoint is the correct, dedicated way to get imdb_id
+  // for both movies and TV. (The details endpoint /movie/{id} happens to
+  // include imdb_id, but /tv/{id} is not reliable for it.)
+  const base = `${CONFIG.TMDB_API_BASE}/${media}/${encodeURIComponent(tmdbId)}/external_ids`;
   const url = CONFIG.TMDB_ACCESS_TOKEN ? base : `${base}?api_key=${encodeURIComponent(CONFIG.TMDB_API_KEY)}`;
   const headers = CONFIG.TMDB_ACCESS_TOKEN
     ? { Authorization: `Bearer ${CONFIG.TMDB_ACCESS_TOKEN}` }
