@@ -41,7 +41,8 @@ jobs:
         with:
           node-version: 22
       - name: Probe keyless upstream candidates
-        run: node test/probe-upstreams.mjs | tee probe-results.txt
+        run: |
+          { node test/probe-upstreams.mjs; node test/probe-direct.mjs; } | tee probe-results.txt
       - name: Commit probe results to branch
         run: |
           git config user.email "agent@arena.local"
