@@ -33,20 +33,17 @@ jobs:
   # Test the hardcoded TMDB key against the real API.
   tmdb-probe:
     runs-on: ubuntu-latest
+    permissions:
+      gists: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Probe TMDB key
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node test/probe-tmdb.mjs
-      - name: Commit probe results
-        run: |
-          git config user.email "agent@arena.local"
-          git config user.name "agent"
-          git add tmdb-probe.txt
-          git commit -m "chore: tmdb probe results" || echo "no changes"
-          git push
 
   # Verify the deployment zip builds with files at the zip root.
   zip:
