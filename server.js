@@ -13,10 +13,6 @@
  *                                  via UPSTREAM_BASE — keyless)
  *   3. normalize + filter by language, return JSON
  *
- * Optional: OpenSubtitles official API as a second source (set
- * OPENSUBTITLES_API_KEY). Served through a lazy /os/:fileId.srt proxy so the
- * daily download quota is only spent when a subtitle is actually fetched.
- *
  * No build step, no native modules. `node server.js` is enough.
  */
 
@@ -38,7 +34,6 @@ const CONFIG = {
     .split(',')
     .map((s) => s.trim().replace(/\/manifest\.json$/, '').replace(/\/+$/, ''))
     .filter(Boolean),
-  OPENSUBTITLES_API_KEY: process.env.OPENSUBTITLES_API_KEY || '',
   LANGS: (process.env.LANGS || 'en')
     .split(',')
     .map((s) => s.trim().toLowerCase())
@@ -46,7 +41,6 @@ const CONFIG = {
   CACHE_TTL: Number(process.env.CACHE_TTL) || 3600, // seconds, final responses
   TMDB_CACHE_TTL: Number(process.env.TMDB_CACHE_TTL) || 86400, // seconds
   UPSTREAM_TIMEOUT: Number(process.env.UPSTREAM_TIMEOUT) || 20000,
-  PUBLIC_URL: (process.env.PUBLIC_URL || '').replace(/\/+$/, ''),
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -163,7 +157,6 @@ function makeCache(ttlMs, max = 2000) {
 }
 const TMDB_CACHE = makeCache(CONFIG.TMDB_CACHE_TTL * 1000);
 const RESP_CACHE = makeCache(CONFIG.CACHE_TTL * 1000);
-const OSLINK_CACHE = makeCache(24 * 60 * 60 * 1000); // OpenSubtitles links live ~24h
 
 // --------------------------------------------------------------------------
 // HTTP helpers
@@ -283,93 +276,6 @@ async function fetchUpstreams(path) {
 }
 
 // --------------------------------------------------------------------------
-// 2b. Optional OpenSubtitles source (keyed) -> lazy /os/:fileId.srt proxy
-// --------------------------------------------------------------------------
-function osProxyUrl(fileId) {
-  const base = CONFIG.PUBLIC_URL || '';
-  return `${base}/os/${fileId}.srt`;
-}
-
-async function fetchOpenSubtitles(imdbId, kind, season, episode) {
-  if (!CONFIG.OPENSUBTITLES_API_KEY) return [];
-  const params = new URLSearchParams({
-    imdb_id: imdbId,
-    languages: CONFIG.LANGS.join(',') || 'en',
-  });
-  if (kind === 'movie') {
-    params.set('type', 'movie');
-  } else {
-    params.set('type', 'episode');
-    params.set('season_number', String(season));
-    params.set('episode_number', String(episode));
-  }
-  const url = `https://api.opensubtitles.com/api/v1/subtitles?${params.toString()}`;
-  try {
-    const res = await fetch(url, {
-      headers: { 'Api-Key': CONFIG.OPENSUBTITLES_API_KEY, 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const out = [];
-    for (const item of data.data || []) {
-      const attrs = item.attributes || {};
-      const files = attrs.files || [];
-      const file = files[0];
-      if (!file || !file.file_id) continue;
-      out.push({
-        id: `opensubtitles:${file.file_id}`,
-        url: osProxyUrl(file.file_id),
-        lang: normLang(attrs.language),
-        release: attrs.release || '',
-        fileName: file.file_name || '',
-        source: 'opensubtitles',
-      });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-async function handleOs(req, res, fileId) {
-  if (!CONFIG.OPENSUBTITLES_API_KEY) return send(res, 404, { error: 'OpenSubtitles not configured' });
-
-  let link = OSLINK_CACHE.get(fileId);
-  if (!link) {
-    try {
-      const r = await fetch('https://api.opensubtitles.com/api/v1/download', {
-        method: 'POST',
-        headers: { 'Api-Key': CONFIG.OPENSUBTITLES_API_KEY, 'Content-Type': 'application/json', 'User-Agent': UA },
-        body: JSON.stringify({ file_id: Number(fileId) }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!r.ok) return send(res, 502, { error: `opensubtitles download HTTP ${r.status}` });
-      const d = await r.json();
-      link = d.link;
-      if (!link) return send(res, 502, { error: 'opensubtitles returned no link' });
-      OSLINK_CACHE.set(fileId, link);
-    } catch (e) {
-      return send(res, 502, { error: `opensubtitles download failed: ${e.message}` });
-    }
-  }
-
-  try {
-    const sub = await fetch(link, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': UA } });
-    if (!sub.ok) return send(res, 502, { error: `subtitle upstream HTTP ${sub.status}` });
-    res.writeHead(200, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'public, max-age=86400',
-    });
-    for await (const chunk of sub.body) res.write(chunk);
-    res.end();
-  } catch (e) {
-    return send(res, 502, { error: `subtitle stream failed: ${e.message}` });
-  }
-}
-
-// --------------------------------------------------------------------------
 // 3. Language filtering / sorting
 // --------------------------------------------------------------------------
 function parseLangs(u) {
@@ -442,14 +348,8 @@ async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
   }
 
   const path = upstreamPath(kind, imdb, season, episode);
-  const [up, os] = await Promise.all([
-    fetchUpstreams(path),
-    fetchOpenSubtitles(imdb, kind, season, episode),
-  ]);
-
-  // merge OpenSubtitles first (often the exact match), dedupe on URL
-  const seen = new Set();
-  let subs = [...os, ...up.subtitles].filter((s) => (seen.has(s.url) ? false : (seen.add(s.url), true)));
+  const up = await fetchUpstreams(path);
+  let subs = up.subtitles;
 
   const langs = parseLangs(u);
   if (langs.length) {
@@ -497,13 +397,12 @@ GET /s/:tmdbId/:season/:episode        episode subtitles</pre>
 ?limit=20       cap the number of results
 ?redirect=1    302 redirect to the best subtitle URL instead of JSON</pre>
 <h2>Helpers</h2>
-<pre>GET /os/:fileId.srt   OpenSubtitles lazy download proxy (if key set)
-GET /d?u=URL           generic SSRF-guarded subtitle proxy
-GET /health            { "ok": true }</pre>
+<pre>GET /d?u=URL       generic SSRF-guarded subtitle proxy
+GET /health        { "ok": true }</pre>
 <h2>Example</h2>
 <pre>curl "https://your-host/m/550?langs=en"</pre>
 <p>Configure via environment: <code>TMDB_API_KEY</code>, <code>UPSTREAM_BASE</code>,
-<code>OPENSUBTITLES_API_KEY</code> (optional), <code>LANGS</code>, <code>PORT</code>.</p>
+<code>LANGS</code>, <code>PORT</code>.</p>
 </body></html>`;
 }
 
@@ -519,9 +418,6 @@ const server = http.createServer(async (req, res) => {
   try {
     if (p === '/health' || p === '/healthz') return send(res, 200, { ok: true });
     if (p === '/' || p === '/help' || p === '/index.html') return send(res, 200, landingHtml(), 'text/html');
-
-    const os = p.match(/^\/os\/(\d+)\.srt$/);
-    if (os) return handleOs(req, res, os[1]);
 
     if (p === '/d' || p === '/download') return handleProxy(req, res, u);
 
@@ -551,5 +447,4 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   } else {
     console.log(`[info] upstream sources: ${CONFIG.UPSTREAM_BASE.join(', ')}`);
   }
-  if (CONFIG.OPENSUBTITLES_API_KEY) console.log('[info] OpenSubtitles source enabled.');
 });

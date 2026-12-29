@@ -4,6 +4,10 @@ A small, **dependency-free Node.js** server that serves subtitle lists keyed by 
 Built from the SubRanker architecture (upstream Stremio subtitle addons) but exposed as a
 clean HTTP API for a Pterodactyl panel — no build step, no native modules, `node server.js` is enough.
 
+No paid sources, no subtitle API keys: the subtitle list comes from the keyless upstream
+Stremio addon(s) you point `UPSTREAM_BASE` at. The only key needed is `TMDB_API_KEY`, which is
+for TMDB→IMDb id mapping, not for subtitles.
+
 ## Endpoints
 
 | Route | Description |
@@ -11,7 +15,6 @@ clean HTTP API for a Pterodactyl panel — no build step, no native modules, `no
 | `GET /m/:tmdbId` | Movie subtitles for a TMDB movie id |
 | `GET /s/:tmdbId/:season/:episode` | Episode subtitles for a TMDB series id |
 | `GET /health` | Liveness check → `{ "ok": true }` |
-| `GET /os/:fileId.srt` | Lazy OpenSubtitles download proxy (when a key is set) |
 | `GET /d?u=URL` | Generic SSRF-guarded subtitle proxy |
 
 ### Query params (on `/m` and `/s`)
@@ -34,12 +37,12 @@ clean HTTP API for a Pterodactyl panel — no build step, no native modules, `no
   "failed_upstreams": [],
   "subtitles": [
     {
-      "id": "opensubtitles:12345",
-      "url": "https://api.opensubtitles.com/...",
+      "id": "subs:12345",
+      "url": "https://example.com/movie.en.srt",
       "lang": "en",
       "release": "BluRay.x264",
       "fileName": "movie.en.srt",
-      "source": "opensubtitles"
+      "source": "subs"
     }
   ]
 }
@@ -48,16 +51,13 @@ clean HTTP API for a Pterodactyl panel — no build step, no native modules, `no
 ## How it works
 
 1. **TMDB id → IMDb id** via the TMDB API (`/3/movie/{id}/external_ids` or `/3/tv/{id}/external_ids`).
-   Every subtitle API keys on IMDb, so this is the required first step.
-2. **IMDb id → subtitle list** from a Stremio subtitle addon you point `UPSTREAM_BASE` at.
+   Every subtitle API keys on IMDb, so this is the required first step. Uses `TMDB_API_KEY`.
+2. **IMDb id → subtitle list** from the Stremio subtitle addon(s) you point `UPSTREAM_BASE` at.
    The server requests:
    - `{base}/subtitles/movie/{imdb}.json`
    - `{base}/subtitles/series/{imdb}:{season}:{episode}.json`
    and merges the `subtitles` arrays from every configured upstream.
 3. **Normalize + filter** into the clean JSON above, with de-duplication by URL.
-
-Optionally, **OpenSubtitles** (official API) is used as a second source. Its URLs are
-served through the `/os/:fileId.srt` proxy so the download quota is only spent on real fetches.
 
 ## Configuration
 
@@ -65,20 +65,18 @@ All configuration is environment variables (copy `.env.example`):
 
 | Var | Required | Description |
 |---|---|---|
-| `TMDB_API_KEY` | yes | TMDB v3 API key. **You provide this.** |
-| `UPSTREAM_BASE` | yes | One or more Stremio subtitle addon base URLs (no `/manifest.json`). Comma-separated. |
+| `TMDB_API_KEY` | yes | TMDB v3 API key. **You provide this.** Used only for id mapping. |
+| `UPSTREAM_BASE` | yes | One or more keyless Stremio subtitle addon base URLs (no `/manifest.json`). Comma-separated. |
 | `TMDB_ACCESS_TOKEN` | no | TMDB v4 bearer token (alternative to `TMDB_API_KEY`). |
-| `OPENSUBTITLES_API_KEY` | no | Enables the OpenSubtitles source + `/os/` proxy. |
 | `LANGS` | no | Default language filter, comma-separated ISO 639 codes. Default `en`. |
 | `PORT` / `HOST` | no | `3000` / `0.0.0.0`. |
-| `PUBLIC_URL` | no | Public base URL, needed so `/os/` links work behind a panel/proxy. |
 | `CACHE_TTL` / `TMDB_CACHE_TTL` | no | Response / id-mapping cache TTLs in seconds. |
 | `TMDB_API_BASE` | no | Override the TMDB API base (useful for testing). |
 
 ## Run locally
 
 ```bash
-cp .env.example .env      # fill in your keys
+cp .env.example .env      # fill in your TMDB key + an upstream addon URL
 node server.js            # or: npm start
 # dev: npm run dev
 ```
@@ -95,14 +93,12 @@ addon so id-mapping, normalization, and the proxy guards are exercised without n
 ## Pterodactyl deployment
 
 - **Application**: Node.js, **Startup**: `node server.js`, **Port**: the port you set in `PORT`.
-- **Env**: add `TMDB_API_KEY`, `UPSTREAM_BASE`, and (optionally) `OPENSUBTITLES_API_KEY`
-  in the panel's environment variables. Do **not** commit `.env`.
-- `PUBLIC_URL` should be the public URL of your app so the `/os/` download links resolve.
+- **Env**: add `TMDB_API_KEY` and `UPSTREAM_BASE` in the panel's environment variables.
+  Do **not** commit `.env`.
 
 ## Notes
 
-- Sources live in the SubRanker repo as: **OpenSubtitles** (V3 keyless + official keyed),
-  **SubDL** (keyed, anime), and the generic **upstream Stremio addon** proxy. This server
-  implements the keyless *upstream addon* path plus OpenSubtitles (official keyed).
+- The SubRanker repo ships several subtitle sources; this server keeps only the **keyless
+  upstream-addon** path. Paid/keyed sources (OpenSubtitles official API, SubDL) are not used.
 - Subtitle download URLs returned by upstream addons are passed through unchanged; use the
   `/d?u=` proxy for any external URL you want to fetch through the server.
