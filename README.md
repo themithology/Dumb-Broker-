@@ -33,6 +33,8 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
   "season": null,
   "episode": null,
   "count": 1,
+  "raw_count": 240,
+  "per_lang_limit": 5,
   "failed_upstreams": [],
   "subtitles": [
     {
@@ -46,6 +48,18 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
   ]
 }
 ```
+
+### Cleaning (built-in)
+
+By default the response is **cleaned**: after merging all sources, the server keeps
+only the **top 5 subtitles per language** and discards the rest (upstreams already rank
+by rating/popularity, so the best 5 per language are kept). `raw_count` shows how many
+were found before cleaning; `count` is what's returned after.
+
+- `?all=1` — bypass cleaning, return everything raw.
+- `?langs=en,es` — restrict to these languages (cleaning still applies).
+- `?limit=20` — cap the total number returned.
+- `SUBS_PER_LANG` env var — change the per-language cap (default `5`).
 
 ## How it works
 

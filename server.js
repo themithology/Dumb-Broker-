@@ -43,6 +43,7 @@ const CONFIG = {
   CACHE_TTL: Number(process.env.CACHE_TTL) || 3600, // seconds, final responses
   TMDB_CACHE_TTL: Number(process.env.TMDB_CACHE_TTL) || 86400, // seconds
   UPSTREAM_TIMEOUT: Number(process.env.UPSTREAM_TIMEOUT) || 20000,
+  SUBS_PER_LANG: Number(process.env.SUBS_PER_LANG) || 5, // top N subtitles kept per language
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -294,6 +295,26 @@ function sortPreferred(subs, langs) {
   return [...subs].sort((a, b) => langs.indexOf(a.lang) - langs.indexOf(b.lang));
 }
 
+// Clean the merged list: keep only the top N subtitles per language,
+// discarding the rest. Upstreams already rank their results (by rating /
+// popularity), so we preserve that order and slice the best N per language.
+// Returns { subtitles, rawCount } so the response can report what was kept vs found.
+function cleanSubtitles(subs, perLang) {
+  const rawCount = subs.length;
+  if (!perLang || perLang <= 0) return { subtitles: subs, rawCount };
+  const byLang = new Map();
+  for (const s of subs) {
+    if (!byLang.has(s.lang)) byLang.set(s.lang, []);
+    byLang.get(s.lang).push(s);
+  }
+  const out = [];
+  for (const list of byLang.values()) {
+    // upstream order is already ranked -> keep the first `perLang`
+    out.push(...list.slice(0, perLang));
+  }
+  return { subtitles: out, rawCount };
+}
+
 // --------------------------------------------------------------------------
 // Generic download proxy (?u=) for any subtitle URL (SSRF-guarded)
 // --------------------------------------------------------------------------
@@ -355,11 +376,19 @@ async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
   const path = upstreamPath(kind, imdb, season, episode);
   const up = await fetchUpstreams(path);
   let subs = up.subtitles;
+  const rawCount = subs.length;
 
   const langs = parseLangs(u);
   if (langs.length) {
     const matched = subs.filter((s) => langs.includes(s.lang));
     subs = matched.length ? sortPreferred(matched, langs) : subs; // fallback: return all if none match
+  }
+
+  // Clean: keep only the top N subtitles per language, discard the rest.
+  // ?all=1 bypasses cleaning and returns everything.
+  if (u.searchParams.get('all') !== '1') {
+    const cleaned = cleanSubtitles(subs, CONFIG.SUBS_PER_LANG);
+    subs = cleaned.subtitles;
   }
 
   const limit = Number(u.searchParams.get('limit')) || 0;
@@ -372,6 +401,8 @@ async function handleMedia(req, res, u, kind, tmdbId, season, episode) {
     season: season ?? null,
     episode: episode ?? null,
     count: subs.length,
+    raw_count: rawCount,
+    per_lang_limit: CONFIG.SUBS_PER_LANG,
     failed_upstreams: up.failed,
     subtitles: subs,
   });
@@ -398,9 +429,13 @@ h1{margin-bottom:4px}h2{margin-top:28px}a{color:#3b82f6}</style></head><body>
 GET /s/:tmdbId/:season/:episode        episode subtitles</pre>
 <h2>Query params</h2>
 <pre>?langs=en,es     filter/sort by languages (default from LANGS)
-?all=1          ignore language filter, return everything
-?limit=20       cap the number of results
+?all=1          ignore cleaning + language filter, return everything raw
+?limit=20       cap the total number of results
 ?redirect=1    302 redirect to the best subtitle URL instead of JSON</pre>
+<p>By default the response is <b>cleaned</b>: only the <b>top 5 subtitles per
+language</b> are kept (upstreams rank by rating/popularity), everything else is
+discarded. Response includes <code>raw_count</code> (found) and <code>count</code>
+(kept after cleaning).</p>
 <h2>Helpers</h2>
 <pre>GET /d?u=URL       generic SSRF-guarded subtitle proxy
 GET /health        { "ok": true }</pre>

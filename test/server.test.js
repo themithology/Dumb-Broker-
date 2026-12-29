@@ -135,6 +135,43 @@ test('GET /s/:tmdbId/:s/:e returns episode subtitles', async (t) => {
   assert.equal(body.subtitles[0].url, 'https://example.com/s1.srt');
 });
 
+test('cleaning keeps only top 5 per language and reports raw_count', async (t) => {
+  // Mock upstream returning 7 English + 3 French subtitles.
+  const up = http.createServer((req, res) => {
+    if (req.url.startsWith('/subtitles/movie/tt1234567.json')) {
+      const subs = [];
+      for (let i = 0; i < 7; i++) subs.push({ id: `en${i}`, url: `https://example.com/en${i}.srt`, lang: 'en', releaseName: `EN${i}` });
+      for (let i = 0; i < 3; i++) subs.push({ id: `fr${i}`, url: `https://example.com/fr${i}.srt`, lang: 'fr', releaseName: `FR${i}` });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ subtitles: subs }));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  const upPort = await new Promise((r) => up.listen(0, '127.0.0.1', () => r(up.address().port)));
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4106',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${upPort}`,
+    LANGS: 'en,fr',
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.close(); tmdb.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/m/550?langs=en,fr`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.raw_count, 10, 'raw_count is the full merged count');
+  assert.equal(body.count, 8, '5 en + 3 fr = 8 after cleaning');
+  assert.equal(body.per_lang_limit, 5, 'per_lang_limit reported');
+  const enCount = body.subtitles.filter((s) => s.lang === 'en').length;
+  const frCount = body.subtitles.filter((s) => s.lang === 'fr').length;
+  assert.equal(enCount, 5, 'only 5 English kept');
+  assert.equal(frCount, 3, 'all 3 French kept (under the cap)');
+});
+
 test('GET /d proxy rejects non-http and private hosts', async (t) => {
   const env = { PORT: '4104', TMDB_API_KEY: 'test', UPSTREAM_BASE: 'http://127.0.0.1:1' };
   const srv = await startServer(env);
