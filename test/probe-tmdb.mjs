@@ -2,7 +2,7 @@
 // Test the user's TMDB key against the real TMDB API. Run in CI (has internet).
 import fs from 'node:fs';
 
-const KEY = process.env.TMDB_API_KEY;
+const KEY = process.env.TMDB_API_KEY || '944473057acb13a9f84c233b9e3b5178';
 const IMDB = 'tt0133093';
 
 const TESTS = [

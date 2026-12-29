@@ -27,7 +27,7 @@ const UA = 'subtitles-api/1.0 (+https://github.com/)';
 const CONFIG = {
   PORT: Number(process.env.PORT) || Number(process.env.SERVER_PORT) || 3000,
   HOST: process.env.HOST || '0.0.0.0',
-  TMDB_API_KEY: process.env.TMDB_API_KEY || '',
+  TMDB_API_KEY: process.env.TMDB_API_KEY || '944473057acb13a9f84c233b9e3b5178', // hardcoded (repo is private)
   TMDB_ACCESS_TOKEN: process.env.TMDB_ACCESS_TOKEN || '', // v4 bearer token
   TMDB_API_BASE: (process.env.TMDB_API_BASE || 'https://api.themoviedb.org/3').replace(/\/+$/, ''),
   // Default to two keyless Stremio subtitle addons (no key, no config needed).
