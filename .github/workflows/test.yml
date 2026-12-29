@@ -41,9 +41,14 @@ jobs:
         with:
           node-version: 22
       - name: Probe series endpoints
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node test/probe-series.mjs
+      - name: Commit probe results
+        run: |
+          git config user.email "agent@arena.local"
+          git config user.name "agent"
+          git add series-probe.txt
+          git commit -m "chore: series probe results" || echo "no changes"
+          git push
 
   # Verify the deployment zip builds with files at the zip root.
   zip:

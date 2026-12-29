@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Probe REAL series subtitle endpoints to find why TV shows aren't working.
 // Run in CI (has internet). Tests the exact path the server requests.
+import fs from 'node:fs';
 
 const SERIES = [
   { imdb: 'tt0944947', s: 1, e: 1, name: 'Game of Thrones S01E01' },
@@ -45,20 +46,10 @@ for (const s of SERIES) {
 const out = lines.join('\n');
 console.log(out);
 
-// commit results to branch for reliable retrieval
+// write results to a local file the workflow commits to the branch
 try {
-  if (process.env.GITHUB_TOKEN) {
-    await fetch('https://api.github.com/repos/themithology/Dumb-Broker-/contents/series-probe.txt', {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ message: 'series probe results', content: Buffer.from(out).toString('base64') }),
-    });
-    console.log('\nResults written to series-probe.txt');
-  }
+  fs.writeFileSync('series-probe.txt', out);
+  console.log('\nResults written to series-probe.txt');
 } catch (e) {
   console.log(`\n(write skipped: ${e.message})`);
 }
