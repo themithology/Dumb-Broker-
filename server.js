@@ -364,6 +364,21 @@ function pickBest(trailers) {
   })[0];
 }
 
+// Probe each YouTube trailer with yt-dlp and return the first key that
+// actually returns playable formats. Some trailer videos are IP-blocked by
+// YouTube on datacenter IPs (bot-check), which would otherwise cause a black
+// screen. The yt-dlp cache (1h) makes repeated probes cheap.
+async function findPlayableTrailer(trailers) {
+  const ytTrailers = trailers.filter((t) => t.site === 'youtube' && t.key);
+  for (const t of ytTrailers) {
+    const result = await ytdlExtract(t.key);
+    if (!result.error && result.formats.length > 0) {
+      return t;
+    }
+  }
+  return null;
+}
+
 // --------------------------------------------------------------------------
 // 1c. yt-dlp -> adaptive DASH stream (trailers "just play")
 // --------------------------------------------------------------------------
@@ -588,17 +603,33 @@ async function handleTrailers(req, res, u, id, kindFilter) {
     if (!all.length) {
       return send(res, 404, { error: 'no trailers found', input_id: id, failed_upstreams: failed });
     }
-    const best = pickBest(all) || all[0];
-    const yt = all.find((t) => t.site === 'youtube') || best;
+    // Probe each YouTube trailer with yt-dlp and use the first one that
+    // actually returns playable formats. Without this, an IP-blocked trailer
+    // video causes /y/:key to 502 and the player shows a black screen.
+    const playable = await findPlayableTrailer(all);
+    if (!playable) {
+      return send(res, 200, {
+        input_id: id,
+        kind_filter: kindFilter || 'all',
+        count: all.length,
+        best: null,
+        stream_url: null,
+        player_url: `${originBase(req)}/p/${id}${kindFilter === 'movie' ? '/m' : kindFilter === 'series' ? '/s' : ''}`,
+        trailers: all,
+        error: 'no playable trailer (all YouTube trailers IP-blocked or unavailable)',
+        failed_upstreams: failed,
+      });
+    }
+    const best = playable;
     const base = originBase(req);
     return send(res, 200, {
       input_id: id,
-      kind: yt.kind,
+      kind: playable.kind,
       kind_filter: kindFilter || 'all',
-      tmdb_id: yt.tmdb_id,
+      tmdb_id: playable.tmdb_id,
       count: all.length,
-      best: { key: yt.key, site: yt.site, name: yt.name, type: yt.type, size: yt.size },
-      stream_url: `${base}/y/${yt.key}`,
+      best: { key: playable.key, site: playable.site, name: playable.name, type: playable.type, size: playable.size },
+      stream_url: `${base}/y/${playable.key}`,
       player_url: `${base}/p/${id}${kindFilter === 'movie' ? '/m' : kindFilter === 'series' ? '/s' : ''}`,
       trailers: all,
       failed_upstreams: all.length ? [] : failed,
@@ -637,8 +668,19 @@ video{max-width:100vw;max-height:100vh;width:auto;height:auto}</style></head>
 async function handlePlayer(req, res, u, id, kindFilter) {
   try {
     const { all } = await collectTrailers(id, kindFilter);
-    const yt = all.find((t) => t.site === 'youtube') || pickBest(all);
-    if (!yt) return send(res, 404, { error: 'no trailer available', input_id: id });
+    if (!all.length) return send(res, 404, { error: 'no trailer available', input_id: id });
+    // Probe each YouTube trailer with yt-dlp and use the first one that
+    // actually returns playable formats. Without this, an IP-blocked trailer
+    // video causes /y/:key to 502 and the player shows a black screen.
+    const yt = await findPlayableTrailer(all);
+    if (!yt) {
+      return send(res, 500, `<!doctype html><html><head><meta charset="utf-8"><title>Player Error</title></head>
+<body style="font:14px/1.5 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px">
+<h1>Player Error</h1>
+<pre style="background:#fef2f2;color:#b91c1c;padding:14px;border-radius:8px;overflow:auto">No playable trailer found for /p/${escapeHtml(id)}. All YouTube trailers were IP-blocked or unavailable (yt-dlp bot-check).</pre>
+<p>Input id: <code>${escapeHtml(id)}</code></p>
+</body></html>`, 'text/html');
+    }
     return send(res, 200, playerHtml(yt.key), 'text/html');
   } catch (e) {
     console.error(`[player] /p/${id} failed:`, e);

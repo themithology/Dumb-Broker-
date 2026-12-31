@@ -357,14 +357,18 @@ test('404 for unknown route and missing TMDB id', async (t) => {
 test('GET /t/:id returns trailer JSON with stream + player URLs', async (t) => {
   const up = await startMockUpstream();
   const tmdb = await startMockTmdb();
+  const seg = await startMockSegment();
+  const ytDlpPath = await writeFakeYtDlp(seg.port);
   const env = {
     PORT: '4110',
     TMDB_API_KEY: 'test',
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+    YTDLP_PATH: ytDlpPath,
+    POT_PROVIDER_URL: '',
   };
   const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); seg.server.close(); });
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/t/550`);
   assert.equal(r.status, 200);
@@ -380,14 +384,18 @@ test('GET /t/:id returns trailer JSON with stream + player URLs', async (t) => {
 test('GET /t/m/:id forces movie namespace only', async (t) => {
   const up = await startMockUpstream();
   const tmdb = await startMockTmdb();
+  const seg = await startMockSegment();
+  const ytDlpPath = await writeFakeYtDlp(seg.port);
   const env = {
     PORT: '4111',
     TMDB_API_KEY: 'test',
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+    YTDLP_PATH: ytDlpPath,
+    POT_PROVIDER_URL: '',
   };
   const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); seg.server.close(); });
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/t/m/550`);
   assert.equal(r.status, 200);
@@ -420,14 +428,18 @@ test('GET /t/s/:id forces series namespace only', async (t) => {
 test('GET /p/m/:id and /p/s/:id serve player pages with kind filter', async (t) => {
   const up = await startMockUpstream();
   const tmdb = await startMockTmdb();
+  const seg = await startMockSegment();
+  const ytDlpPath = await writeFakeYtDlp(seg.port);
   const env = {
     PORT: '4114',
     TMDB_API_KEY: 'test',
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+    YTDLP_PATH: ytDlpPath,
+    POT_PROVIDER_URL: '',
   };
   const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); seg.server.close(); });
 
   // /p/m/550 — movie has trailers, should serve HTML
   const r1 = await fetch(`http://127.0.0.1:${srv.port}/p/m/550`);
@@ -443,14 +455,18 @@ test('GET /p/m/:id and /p/s/:id serve player pages with kind filter', async (t) 
 test('GET /p/:id serves a "just play" HTML player page', async (t) => {
   const up = await startMockUpstream();
   const tmdb = await startMockTmdb();
+  const seg = await startMockSegment();
+  const ytDlpPath = await writeFakeYtDlp(seg.port);
   const env = {
     PORT: '4115',
     TMDB_API_KEY: 'test',
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+    YTDLP_PATH: ytDlpPath,
+    POT_PROVIDER_URL: '',
   };
   const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); seg.server.close(); });
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/p/550`);
   assert.equal(r.status, 200);
