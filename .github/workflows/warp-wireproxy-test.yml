@@ -71,10 +71,10 @@ jobs:
           WP_PID=$!
           echo "wireproxy PID: $WP_PID"
 
-          # Wait for the SOCKS5 port to open
+          # Wait for the SOCKS5 port to open (use curl since nc may not be installed)
           READY=0
           for i in $(seq 1 30); do
-            if nc -z 127.0.0.1 40000 2>/dev/null; then
+            if curl -x socks5://127.0.0.1:40000 --max-time 3 -s https://1.1.1.1 2>/dev/null | head -c 1; then
               echo "SOCKS5 port open after ${i}s"
               READY=1
               break
