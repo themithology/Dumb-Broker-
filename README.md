@@ -13,6 +13,13 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 |---|---|
 | `GET /m/:id` | Movie subtitles — `:id` is a TMDB id (`550`) **or** an IMDb id (`tt0137523`) |
 | `GET /s/:id/:season/:episode` | Episode subtitles — `:id` is a TMDB id **or** an IMDb id |
+| `GET /t/:id` | Trailer list (movie + TV) — returns JSON with stream + player URLs |
+| `GET /p/:id` | Built-in "just play" trailer player page (adaptive, no controls) |
+| `GET /y/:key` | DASH manifest for a YouTube video key (adaptive bitrate) |
+| `GET /y?u=URL` | SSRF-guarded YouTube/Google segment proxy |
+| `POST /mute?key=...` | Mute a stream (host-site control) |
+| `POST /unmute?key=...` | Unmute a stream (host-site control) |
+| `GET /state?key=...` | Current mute state (player polls this) |
 | `GET /health` | Liveness check → `{ "ok": true }` |
 | `GET /d?u=URL` | Generic SSRF-guarded subtitle proxy |
 
@@ -101,6 +108,47 @@ All configuration is environment variables (copy `.env.example`):
 | `TMDB_API_BASE` | no | Override the TMDB API base (useful for testing). |
 
 **You only need to set `TMDB_API_KEY`.** The two keyless subtitle sources are built in.
+
+## Trailers (adaptive streaming, "just play")
+
+The server also serves movie and TV trailers as **adaptive-bitrate streams** — no
+quality controls, the player just plays and adapts automatically.
+
+- **`GET /t/:id`** — returns the trailer list as JSON. Each entry has the YouTube/Vimeo
+  key, name, type, and an `embed_url`. The response also includes `stream_url` (the
+  DASH manifest) and `player_url` (the built-in player page) for the best trailer.
+- **`GET /p/:id`** — a built-in player page. It loads dash.js, fetches the DASH
+  manifest, and **just plays** — adaptive quality, no quality picker. Ideal to embed
+  in your host site.
+- **`GET /y/:key`** — the DASH manifest for a YouTube video key. Built from YouTube's
+  InnerTube API (ANDROID client, no key needed) and proxied through the server so the
+  browser can fetch every segment.
+- **`GET /y?u=URL`** — segment proxy. Rewrites all media URLs in the manifest to route
+  through here. SSRF-guarded to YouTube/Google hosts only.
+
+**Mute control (from your host site):** the player starts muted (so autoplay is allowed)
+and polls `/state?key=...` every second. Your host site toggles mute with POST:
+
+```
+POST /mute?key=<videoKey>     → mute the stream
+POST /unmute?key=<videoKey>   → unmute the stream
+GET  /state?key=<videoKey>    → { "muted": true|false }
+```
+
+### How streaming works
+
+1. `GET /t/:id` resolves the id (TMDB or IMDb) via TMDB, finds the best trailer, and
+   returns its YouTube key.
+2. `GET /p/:id` (or your own player pointed at `/y/:key`) fetches the DASH manifest.
+3. The server calls YouTube's **InnerTube** `player` endpoint (ANDROID client — no API
+   key, returns direct non-deciphered stream URLs) and builds a **DASH MPD manifest**
+   with separate video + audio representations at multiple bitrates.
+4. Every segment URL is rewritten to `/y?u=...` so the browser fetches segments through
+   the server. dash.js picks the highest quality it can sustain — **adaptive, no control**.
+
+> **Note:** This proxies YouTube's own stream URLs. YouTube's signature/cipher scheme
+> changes over time; if playback breaks, the InnerTube client version may need bumping
+> (it's the `clientVersion` in `server.js`). This is the same approach yt-dlp uses.
 
 ## Run locally
 

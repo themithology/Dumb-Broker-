@@ -240,6 +240,376 @@ async function tmdbToImdb(tmdbId, kind) {
 }
 
 // --------------------------------------------------------------------------
+// 1b. TMDB id / IMDb id -> trailer list
+// --------------------------------------------------------------------------
+// TMDB stores trailers as YouTube/Vimeo embed keys (it does NOT provide
+// streamable video files or HLS manifests). We return the embed sources;
+// the built-in /p player plays them with adaptive quality via the native
+// YouTube / Vimeo player APIs, which adapt bitrate to bandwidth.
+function tmdbVideosUrl(tmdbId, kind) {
+  const media = kind === 'series' ? 'tv' : 'movie';
+  const base = `${CONFIG.TMDB_API_BASE}/${media}/${encodeURIComponent(tmdbId)}/videos`;
+  return CONFIG.TMDB_ACCESS_TOKEN ? base : `${base}?api_key=${encodeURIComponent(CONFIG.TMDB_API_KEY)}`;
+}
+function tmdbVideosHeaders() {
+  return CONFIG.TMDB_ACCESS_TOKEN ? { Authorization: `Bearer ${CONFIG.TMDB_ACCESS_TOKEN}` } : {};
+}
+
+// Resolve an id to TMDB movie/tv ids. TMDB ids are used directly; IMDb ids
+// go through the /find endpoint with external_source=imdb_id.
+async function resolveTmdbIds(id) {
+  const cacheKey = `find:${id}`;
+  const cached = TMDB_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const out = [];
+  try {
+    if (/^\d+$/.test(id)) {
+      // TMDB id — try movie, then tv (ids are separate namespaces).
+      out.push({ tmdbId: id, kind: 'movie' });
+      out.push({ tmdbId: id, kind: 'series' });
+    } else if (/^tt\d+$/.test(id)) {
+      const base = `${CONFIG.TMDB_API_BASE}/find/${encodeURIComponent(id)}?external_source=imdb_id`;
+      const url = CONFIG.TMDB_ACCESS_TOKEN ? base : `${base}&api_key=${encodeURIComponent(CONFIG.TMDB_API_KEY)}`;
+      const res = await fetch(url, { headers: tmdbVideosHeaders(), signal: AbortSignal.timeout(10000) });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.movie_results) && data.movie_results[0]) out.push({ tmdbId: String(data.movie_results[0].id), kind: 'movie' });
+        if (Array.isArray(data.tv_results) && data.tv_results[0]) out.push({ tmdbId: String(data.tv_results[0].id), kind: 'series' });
+      }
+    }
+  } catch {
+    // fall through with whatever we have
+  }
+  TMDB_CACHE.set(cacheKey, out);
+  return out;
+}
+
+// Fetch + normalize trailers for one TMDB movie/tv id.
+async function fetchTrailers(tmdbId, kind) {
+  try {
+    const res = await fetch(tmdbVideosUrl(tmdbId, kind), {
+      headers: tmdbVideosHeaders(),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return { trailers: [], error: `TMDB videos: HTTP ${res.status}` };
+    const data = await res.json();
+    const results = Array.isArray(data.results) ? data.results : [];
+    const trailers = results
+      .filter((v) => v && (v.key || v.id))
+      .map((v) => {
+        const site = (v.site || '').toLowerCase();
+        const key = v.key || v.id;
+        // embed URLs for the built-in player
+        const embedUrl = site === 'vimeo'
+          ? `https://player.vimeo.com/video/${key}`
+          : `https://www.youtube.com/embed/${key}`;
+        const watchUrl = site === 'vimeo' ? `https://vimeo.com/${key}` : `https://www.youtube.com/watch?v=${key}`;
+        return {
+          id: v.id || key,
+          site: site || 'youtube',
+          type: v.type || '',
+          name: v.name || '',
+          key,
+          size: v.size || 0,
+          official: !!v.official,
+          published_at: v.published_at || null,
+          url: watchUrl,
+          embed_url: embedUrl,
+          tmdb_id: tmdbId,
+          kind,
+        };
+      });
+    return { trailers, error: null };
+  } catch (e) {
+    return { trailers: [], error: `TMDB videos request failed: ${e.message}` };
+  }
+}
+
+// Pick the best trailer to auto-play: official first, then type=Trailer,
+// then highest resolution.
+function pickBest(trailers) {
+  return [...trailers].sort((a, b) => {
+    if (a.official !== b.official) return a.official ? -1 : 1;
+    const at = a.type === 'Trailer' ? 0 : 1;
+    const bt = b.type === 'Trailer' ? 0 : 1;
+    if (at !== bt) return at - bt;
+    return (b.size || 0) - (a.size || 0);
+  })[0];
+}
+
+// --------------------------------------------------------------------------
+// 1c. YouTube InnerTube -> adaptive DASH stream (trailers "just play")
+// --------------------------------------------------------------------------
+// YouTube's InnerTube API powers its own clients. The ANDROID client needs no
+// API key and returns direct (non-deciphered) adaptive stream URLs. We turn
+// those into a DASH MPD manifest and proxy every segment through the server,
+// so the browser plays true adaptive bitrate with NO quality control.
+const YT_API_BASE = (process.env.YT_API_BASE || 'https://www.youtube.com').replace(/\/+$/, '');
+const YT_API = `${YT_API_BASE}/youtubei/v1/player?prettyPrint=false`;
+const YT_UA = 'com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip';
+const YT_HOST_RE = /(^|\.)((googlevideo|youtube|ytimg|googleusercontent)\.[a-z]+)$/;
+const YT_CACHE = makeCache(60 * 60 * 1000); // player responses, 1h (URLs expire)
+
+async function innertubePlayer(videoId) {
+  const cacheKey = `yt:${videoId}`;
+  const cached = YT_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const body = {
+    context: {
+      client: {
+        clientName: 'ANDROID',
+        clientVersion: '19.09.37',
+        androidSdkVersion: 30,
+        hl: 'en',
+        gl: 'US',
+      },
+    },
+    videoId,
+    contentCheckOk: true,
+    racyCheckOk: true,
+  };
+
+  let out;
+  try {
+    const res = await fetch(YT_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': YT_UA,
+        Origin: 'https://www.youtube.com',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      out = { error: `InnerTube HTTP ${res.status}`, formats: [] };
+    } else {
+      const data = await res.json();
+      const ps = data.playabilityStatus || {};
+      if (ps.status && ps.status !== 'OK') {
+        out = { error: ps.reason || `playability: ${ps.status}`, formats: [] };
+      } else {
+        const sd = data.streamingData || {};
+        out = { error: null, formats: sd.adaptiveFormats || [] };
+      }
+    }
+  } catch (e) {
+    out = { error: `InnerTube failed: ${e.message}`, formats: [] };
+  }
+  YT_CACHE.set(cacheKey, out);
+  return out;
+}
+
+// Find the byte length of the fMP4 init segment (everything before the first
+// `moof` box) by probing the start of the stream.
+async function probeInitLen(url) {
+  const ck = `init:${url}`;
+  const cached = YT_CACHE.get(ck);
+  if (cached !== undefined) return cached;
+  let len = 1024; // fallback
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': YT_UA, Range: 'bytes=0-4194303' },
+      signal: AbortSignal.timeout(10000),
+    });
+    const buf = Buffer.from(await res.arrayBuffer());
+    const idx = buf.indexOf('moof');
+    if (idx > 0) len = idx;
+  } catch {
+    // keep fallback
+  }
+  YT_CACHE.set(ck, len);
+  return len;
+}
+
+function escapeXml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Build a DASH MPD manifest from YouTube adaptive formats, rewriting every
+// segment URL to route through this server's segment proxy.
+async function buildDashMpd(proxyBase, formats) {
+  const videos = formats
+    .filter((f) => (f.mimeType || '').startsWith('video/'))
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+    .slice(0, 6);
+  const audios = formats
+    .filter((f) => (f.mimeType || '').startsWith('audio/'))
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+    .slice(0, 2);
+
+  const probed = await Promise.all(
+    [...videos, ...audios].map((f) => probeInitLen(f.url).then((len) => ({ f, len }))),
+  );
+
+  const vReps = probed
+    .filter((p) => (p.f.mimeType || '').startsWith('video/'))
+    .map((p) => {
+      const f = p.f;
+      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}`;
+      return `      <Representation id="${f.itag}" bandwidth="${f.bitrate || 1000000}" width="${f.width || 0}" height="${f.height || 0}" codecs="${escapeXml(f.codecs || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
+    }).join('\n');
+
+  const aReps = probed
+    .filter((p) => (p.f.mimeType || '').startsWith('audio/'))
+    .map((p) => {
+      const f = p.f;
+      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}`;
+      return `      <Representation id="${f.itag}" bandwidth="${f.bitrate || 100000}" codecs="${escapeXml(f.codecs || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
+    }).join('\n');
+
+  if (!vReps && !aReps) return { manifest: null, error: 'no playable formats' };
+  return {
+    manifest: `<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" type="static">\n  <Period>\n    <AdaptationSet mimeType="video/mp4">\n${vReps}\n    </AdaptationSet>\n    <AdaptationSet mimeType="audio/mp4">\n${aReps}\n    </AdaptationSet>\n  </Period>\n</MPD>`,
+    error: null,
+  };
+}
+
+// Serve a DASH manifest for a YouTube video key.
+async function handleManifest(req, res, u, key) {
+  const proto = req.socket && req.socket.encrypted ? 'https' : 'http';
+  const proxyBase = `${proto}://${req.headers.host}/y`;
+  const player = await innertubePlayer(key);
+  if (player.error || !player.formats.length) {
+    return send(res, 502, { error: player.error || 'no stream available', key });
+  }
+  const { manifest, error } = await buildDashMpd(proxyBase, player.formats);
+  if (error) return send(res, 502, { error, key });
+  send(res, 200, manifest, 'application/dash+xml');
+}
+
+// SSRF-guarded segment proxy for YouTube/Google hosts. Forwards Range headers
+// so the browser can do byte-range segment requests.
+async function handleSegment(req, res, u) {
+  const target = u.searchParams.get('u');
+  if (!target) return send(res, 400, { error: 'missing ?u=' });
+  let t;
+  try {
+    t = new URL(target);
+  } catch {
+    return send(res, 400, { error: 'invalid ?u=' });
+  }
+  if (t.protocol !== 'https:' && t.protocol !== 'http:') return send(res, 400, { error: 'only http(s) allowed' });
+  if (isPrivateHost(t.hostname)) return send(res, 403, { error: 'blocked host' });
+  if (!YT_HOST_RE.test(t.hostname.toLowerCase())) return send(res, 403, { error: 'blocked host' });
+
+  try {
+    const h = { 'User-Agent': UA };
+    if (req.headers.range) h.Range = req.headers.range;
+    const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
+    if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
+    const headers = {
+      'Content-Type': sub.headers.get('content-type') || 'application/octet-stream',
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=3600',
+    };
+    const cl = sub.headers.get('content-length');
+    if (cl) headers['Content-Length'] = cl;
+    res.writeHead(sub.status, headers);
+    for await (const chunk of sub.body) res.write(chunk);
+    res.end();
+  } catch (e) {
+    return send(res, 502, { error: `proxy failed: ${e.message}` });
+  }
+}
+
+// ---- Mute state (host site controls via POST) ----
+const MUTE_STATE = new Map(); // key -> { muted, at }
+function setMute(key, muted) {
+  MUTE_STATE.set(key, { muted, at: Date.now() });
+}
+async function handleMute(req, res, u, muted) {
+  const key = u.searchParams.get('key') || u.searchParams.get('id');
+  if (!key) return send(res, 400, { error: 'missing ?key=' });
+  setMute(key, muted);
+  return send(res, 200, { ok: true, key, muted });
+}
+async function handleState(req, res, u) {
+  const key = u.searchParams.get('key');
+  if (!key) return send(res, 400, { error: 'missing ?key=' });
+  const st = MUTE_STATE.get(key);
+  return send(res, 200, { key, muted: st ? !!st.muted : true });
+}
+
+// ---- Trailers JSON + player page ----
+function originBase(req) {
+  const proto = req.socket && req.socket.encrypted ? 'https' : 'http';
+  return `${proto}://${req.headers.host}`;
+}
+
+async function collectTrailers(id) {
+  const ids = await resolveTmdbIds(id);
+  const all = [];
+  const failed = [];
+  for (const { tmdbId, kind } of ids) {
+    const { trailers, error } = await fetchTrailers(tmdbId, kind);
+    if (error) {
+      failed.push({ tmdb_id: tmdbId, kind, error });
+      continue;
+    }
+    all.push(...trailers);
+  }
+  return { all, failed };
+}
+
+async function handleTrailers(req, res, u, id) {
+  const { all, failed } = await collectTrailers(id);
+  if (!all.length) {
+    return send(res, 404, { error: 'no trailers found', input_id: id, failed_upstreams: failed });
+  }
+  const best = pickBest(all) || all[0];
+  const yt = all.find((t) => t.site === 'youtube') || best;
+  const base = originBase(req);
+  return send(res, 200, {
+    input_id: id,
+    tmdb_id: yt.tmdb_id,
+    kind: yt.kind,
+    count: all.length,
+    best: { key: yt.key, site: yt.site, name: yt.name, type: yt.type, size: yt.size },
+    stream_url: `${base}/y/${yt.key}`,
+    player_url: `${base}/p/${id}`,
+    trailers: all,
+    failed_upstreams: all.length ? [] : failed,
+  });
+}
+
+function playerHtml(key) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Trailer</title>
+<script src="https://cdn.dashjs.io/latest/dash.all.min.js"></script>
+<style>html,body{margin:0;height:100%;background:#000;display:flex;align-items:center;justify-content:center}
+video{max-width:100vw;max-height:100vh;width:auto;height:auto}</style></head>
+<body><video id="v" autoplay playsinline></video>
+<script>
+  var KEY = ${JSON.stringify(key)};
+  var video = document.getElementById('v');
+  var player = dashjs.MediaPlayer().create();
+  player.initialize(video, '/y/' + KEY, true);
+  player.setAutoPlay(true);
+  // No quality control — dash.js adapts automatically. Mute is controlled by
+  // the host site via POST /mute or POST /unmute; we poll /state and apply it.
+  function applyMute(){
+    fetch('/state?key=' + encodeURIComponent(KEY))
+      .then(function(r){return r.json();})
+      .then(function(d){ video.muted = !!d.muted; })
+      .catch(function(){});
+  }
+  video.muted = true; // start muted so autoplay is allowed
+  applyMute();
+  setInterval(applyMute, 1000);
+</script></body></html>`;
+}
+
+async function handlePlayer(req, res, u, id) {
+  const { all } = await collectTrailers(id);
+  const yt = all.find((t) => t.site === 'youtube') || pickBest(all);
+  if (!yt) return send(res, 404, { error: 'no trailer available', input_id: id });
+  return send(res, 200, playerHtml(yt.key), 'text/html');
+}
+
+// --------------------------------------------------------------------------
 // 2. Upstream Stremio subtitle addon(s) -> subtitle list
 // --------------------------------------------------------------------------
 function upstreamPath(kind, imdbId, season, episode) {
@@ -453,7 +823,14 @@ h1{margin-bottom:4px}h2{margin-top:28px}a{color:#3b82f6}</style></head><body>
 <code>{ id, url, lang, release, fileName, source }</code>.</p>
 <h2>Endpoints</h2>
 <pre>GET /m/:id                          movie subtitles  (TMDB id or tt... IMDb id)
-GET /s/:id/:season/:episode         episode subtitles</pre>
+GET /s/:id/:season/:episode         episode subtitles
+GET /t/:id                          trailers list (movie + TV)
+GET /p/:id                          "just play" trailer player (adaptive, no controls)
+GET /y/:key                         DASH manifest for a YouTube video key</pre>
+<h2>Mute control (from host site)</h2>
+<pre>POST /mute?key=KEY                 mute a stream
+POST /unmute?key=KEY                unmute a stream
+GET  /state?key=KEY                 current mute state</pre>
 <h2>Query params</h2>
 <pre>?langs=en,es     filter/sort by languages (default: all languages)
 ?raw=1          return everything unfiltered (no cleaning, no lang filter)
@@ -467,7 +844,9 @@ discarded. Response includes <code>raw_count</code> (found) and <code>count</cod
 <pre>GET /d?u=URL       generic SSRF-guarded subtitle proxy
 GET /health        { "ok": true }</pre>
 <h2>Example</h2>
-<pre>curl "https://your-host/m/550?langs=en"</pre>
+<pre>curl "https://your-host/m/550?langs=en"
+curl "https://your-host/t/550"      # trailers
+curl "https://your-host/p/550"      # just-play player</pre>
 <p>Configure via environment: <code>TMDB_API_KEY</code>, <code>UPSTREAM_BASE</code>,
 <code>LANGS</code>, <code>PORT</code>.</p>
 </body></html>`;
@@ -488,6 +867,27 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/d' || p === '/download') return handleProxy(req, res, u);
 
+    // ---- Trailers (movies + TV): JSON list, player page, DASH stream ----
+    // /y?u=        SSRF-guarded YouTube/Google segment proxy
+    // /y/:key     DASH manifest for a YouTube video key
+    // /t/:id      trailers JSON (TMDB or IMDb id)
+    // /p/:id      built-in "just play" player page
+    // POST /mute|/unmute?key=...   host-site mute control
+    // GET  /state?key=...          current mute state (player polls this)
+    if (p === '/y' || p === '/y/') return handleSegment(req, res, u);
+    let ym = p.match(/^\/y\/([\w-]+)\/?$/);
+    if (ym) return handleManifest(req, res, u, ym[1]);
+
+    let tm = p.match(/^\/t\/((?:tt\d+)|\d+)\/?$/);
+    if (tm) return handleTrailers(req, res, u, tm[1]);
+
+    let pm = p.match(/^\/p\/((?:tt\d+)|\d+)\/?$/);
+    if (pm) return handlePlayer(req, res, u, pm[1]);
+
+    if (p === '/mute' && req.method === 'POST') return handleMute(req, res, u, true);
+    if (p === '/unmute' && req.method === 'POST') return handleMute(req, res, u, false);
+    if (p === '/state') return handleState(req, res, u);
+
     // Accept both TMDB ids (digits) and IMDb ids (tt...).
     let m = p.match(/^\/m\/((?:tt\d+)|\d+)\/?$/);
     if (m) return handleMedia(req, res, u, 'movie', m[1]);
@@ -497,7 +897,7 @@ const server = http.createServer(async (req, res) => {
 
     return send(res, 404, {
       error: 'not found',
-      usage: 'GET /m/:tmdbId  |  GET /s/:tmdbId/:season/:episode',
+      usage: 'GET /m/:id  |  GET /s/:id/:season/:episode  |  GET /t/:id  |  GET /p/:id  |  GET /y/:key',
     });
   } catch (e) {
     console.error('request failed', e);
