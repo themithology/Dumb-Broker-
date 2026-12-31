@@ -39,28 +39,33 @@ jobs:
       - name: Configure WARP proxy mode
         run: |
           # GitHub Actions runners don't use systemd — start the WARP daemon manually.
-          # The daemon binary is at /usr/bin/cloudflare-warp (or /usr/sbin/cloudflare-warp)
           sudo mkdir -p /var/log/cloudflare-warp
           sudo nohup /usr/bin/cloudflare-warp > /var/log/cloudflare-warp/daemon.log 2>&1 &
           sleep 3
           # Check if daemon is running
           if ! pgrep -f cloudflare-warp > /dev/null; then
             echo "::error::WARP daemon did not start"
+            echo "=== daemon.log ==="
             cat /var/log/cloudflare-warp/daemon.log 2>/dev/null || true
             exit 1
           fi
           echo "WARP daemon is running"
+          # Find the warp-cli binary
+          which warp-cli || echo "warp-cli not in PATH, checking /usr/bin/"
+          ls -la /usr/bin/warp-cli /usr/sbin/warp-cli 2>/dev/null || true
           # Configure proxy mode
-          sudo warp-cli mode proxy
-          sudo warp-cli proxy port 40000
-          sudo warp-cli registration new || true
-          sudo warp-cli connect
+          set -x
+          sudo warp-cli mode proxy 2>&1
+          sudo warp-cli proxy port 40000 2>&1
+          sudo warp-cli registration new 2>&1 || true
+          sudo warp-cli connect 2>&1
+          set +x
           # Verify WARP is connected
           sleep 5
-          warp-cli status
+          warp-cli status 2>&1
           echo "---"
           # Verify we have a Cloudflare IP through WARP
-          curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace/ || true
+          curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace/ 2>&1 || true
 
       - name: Run /p streaming diagnostic through WARP
         env:
