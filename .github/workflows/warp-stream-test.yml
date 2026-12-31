@@ -38,34 +38,46 @@ jobs:
 
       - name: Configure WARP proxy mode
         run: |
-          # GitHub Actions runners don't use systemd — start the WARP daemon manually.
-          sudo mkdir -p /var/log/cloudflare-warp
-          sudo nohup /usr/bin/cloudflare-warp > /var/log/cloudflare-warp/daemon.log 2>&1 &
-          sleep 3
-          # Check if daemon is running
-          if ! pgrep -f cloudflare-warp > /dev/null; then
-            echo "::error::WARP daemon did not start"
-            echo "=== daemon.log ==="
-            cat /var/log/cloudflare-warp/daemon.log 2>/dev/null || true
+          set +e
+          {
+            echo "=== WARP daemon startup ==="
+            sudo mkdir -p /var/log/cloudflare-warp
+            sudo nohup /usr/bin/cloudflare-warp > /var/log/cloudflare-warp/daemon.log 2>&1 &
+            sleep 3
+            if ! pgrep -f cloudflare-warp > /dev/null; then
+              echo "WARP_DAEMON_NOT_RUNNING"
+              echo "=== daemon.log ==="
+              sudo cat /var/log/cloudflare-warp/daemon.log 2>/dev/null
+            else
+              echo "WARP_DAEMON_RUNNING"
+            fi
+            echo "=== which warp-cli ==="
+            which warp-cli 2>&1
+            echo "=== warp-cli mode proxy ==="
+            sudo warp-cli mode proxy 2>&1
+            echo "exit: $?"
+            echo "=== warp-cli proxy port 40000 ==="
+            sudo warp-cli proxy port 40000 2>&1
+            echo "exit: $?"
+            echo "=== warp-cli registration new ==="
+            sudo warp-cli registration new 2>&1
+            echo "exit: $?"
+            echo "=== warp-cli connect ==="
+            sudo warp-cli connect 2>&1
+            echo "exit: $?"
+            sleep 5
+            echo "=== warp-cli status ==="
+            warp-cli status 2>&1
+            echo "exit: $?"
+            echo "=== curl trace via WARP ==="
+            curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace/ 2>&1
+            echo "exit: $?"
+          } | tee warp-config-debug.txt
+          # Fail only if daemon didn't start
+          if grep -q "WARP_DAEMON_NOT_RUNNING" warp-config-debug.txt; then
             exit 1
           fi
-          echo "WARP daemon is running"
-          # Find the warp-cli binary
-          which warp-cli || echo "warp-cli not in PATH, checking /usr/bin/"
-          ls -la /usr/bin/warp-cli /usr/sbin/warp-cli 2>/dev/null || true
-          # Configure proxy mode
-          set -x
-          sudo warp-cli mode proxy 2>&1
-          sudo warp-cli proxy port 40000 2>&1
-          sudo warp-cli registration new 2>&1 || true
-          sudo warp-cli connect 2>&1
-          set +x
-          # Verify WARP is connected
-          sleep 5
-          warp-cli status 2>&1
-          echo "---"
-          # Verify we have a Cloudflare IP through WARP
-          curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace/ 2>&1 || true
+          echo "WARP configuration step completed — see warp-config-debug.txt"
 
       - name: Run /p streaming diagnostic through WARP
         env:
