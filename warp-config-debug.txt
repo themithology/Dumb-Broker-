@@ -1,0 +1,26 @@
+=== WARP daemon startup ===
+WARP_DAEMON_NOT_RUNNING
+=== daemon.log ===
+=== which warp-cli ===
+/usr/bin/warp-cli
+=== warp-cli mode proxy ===
+Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
+exit: 1
+=== warp-cli proxy port 40000 ===
+Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
+exit: 1
+=== warp-cli registration new ===
+Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
+exit: 1
+=== warp-cli connect ===
+Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
+exit: 1
+=== warp-cli status ===
+Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
+exit: 1
+=== curl trace via WARP ===
+  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
+                                 Dload  Upload  Total   Spent   Left   Speed
+  0      0   0      0   0      0      0      0                              0
+curl: (7) Failed to connect to www.cloudflare.com port 443 via 127.0.0.1 after 0 ms: Could not connect to server
+exit: 7
