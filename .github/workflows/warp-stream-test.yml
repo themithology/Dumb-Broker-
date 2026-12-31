@@ -38,12 +38,25 @@ jobs:
 
       - name: Configure WARP proxy mode
         run: |
+          # GitHub Actions runners don't use systemd — start the WARP daemon manually.
+          # The daemon binary is at /usr/bin/cloudflare-warp (or /usr/sbin/cloudflare-warp)
+          sudo mkdir -p /var/log/cloudflare-warp
+          sudo nohup /usr/bin/cloudflare-warp > /var/log/cloudflare-warp/daemon.log 2>&1 &
+          sleep 3
+          # Check if daemon is running
+          if ! pgrep -f cloudflare-warp > /dev/null; then
+            echo "::error::WARP daemon did not start"
+            cat /var/log/cloudflare-warp/daemon.log 2>/dev/null || true
+            exit 1
+          fi
+          echo "WARP daemon is running"
+          # Configure proxy mode
           sudo warp-cli mode proxy
           sudo warp-cli proxy port 40000
           sudo warp-cli registration new || true
           sudo warp-cli connect
           # Verify WARP is connected
-          sleep 3
+          sleep 5
           warp-cli status
           echo "---"
           # Verify we have a Cloudflare IP through WARP
