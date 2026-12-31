@@ -1,23 +1,51 @@
 === WARP daemon startup ===
+daemon binary: 
+WARP_DAEMON_BINARY_NOT_FOUND
+/.
+/bin
+/bin/warp-cli
+/bin/warp-dex
+/bin/warp-diag
+/bin/warp-svc
+/etc
+/etc/xdg
+/etc/xdg/autostart
+/usr
+/usr/lib
+/usr/lib/systemd
+/usr/lib/systemd/user
+/usr/lib/systemd/user/warp-taskbar.service
+/usr/lib/warp
+/usr/lib/warp/data
+/usr/lib/warp/data/flutter_assets
+/usr/lib/warp/data/flutter_assets/AssetManifest.bin
+/usr/lib/warp/data/flutter_assets/FontManifest.json
+/usr/lib/warp/data/flutter_assets/NOTICES.Z
 WARP_DAEMON_NOT_RUNNING
 === daemon.log ===
-=== which warp-cli ===
-/usr/bin/warp-cli
+=== accept TOS ===
+error: unrecognized subcommand 'accept-tos'
+
+Usage: warp-cli [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit: 2
 === warp-cli mode proxy ===
-Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
+Error: Missing registration. Try running: "warp-cli registration new"
 exit: 1
 === warp-cli proxy port 40000 ===
-Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
-exit: 1
+Success
+exit: 0
 === warp-cli registration new ===
-Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
-exit: 1
+Success
+exit: 0
 === warp-cli connect ===
-Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
-exit: 1
+Success
+exit: 0
 === warp-cli status ===
-Please accept the WARP Terms of Service by running this command in a TTY or by passing the --accept-tos flag.
-exit: 1
+Status update: Connected
+Network: healthy
+exit: 0
 === curl trace via WARP ===
   % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
                                  Dload  Upload  Total   Spent   Left   Speed
