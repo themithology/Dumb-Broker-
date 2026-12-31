@@ -8,8 +8,7 @@ POT_PROVIDER_URL=http://127.0.0.1:4416
   ✓ returns a YouTube key
   ✓ returns stream_url
   ✓ returns player_url
-  ✗ /y/:key returns 200 (got 502: {
-  "error": "yt-dlp exited 1: ERROR: [youtube] dfeUzm6KF4g: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See )
+  ✓ /y/:key returns 200
 
 --- server stderr ---
 
