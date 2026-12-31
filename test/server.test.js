@@ -372,6 +372,69 @@ test('GET /t/:id returns trailer JSON with stream + player URLs', async (t) => {
   assert.ok(Array.isArray(body.trailers));
 });
 
+test('GET /t/m/:id forces movie namespace only', async (t) => {
+  const up = await startMockUpstream();
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4111',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/t/m/550`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.kind_filter, 'movie');
+  assert.equal(body.kind, 'movie', 'returned kind is movie');
+  assert.equal(body.count, 2, 'only movie trailers returned');
+  assert.ok(body.player_url.includes('/p/550/m'), 'player_url has /m suffix');
+});
+
+test('GET /t/s/:id forces series namespace only', async (t) => {
+  const up = await startMockUpstream();
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4113',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+
+  // Mock returns empty series trailers — should be 404 but not a 500.
+  const r = await fetch(`http://127.0.0.1:${srv.port}/t/s/550`);
+  assert.equal(r.status, 404, 'series-only with no trailers returns 404');
+  const body = await r.json();
+  assert.equal(body.error, 'no trailers found');
+});
+
+test('GET /p/m/:id and /p/s/:id serve player pages with kind filter', async (t) => {
+  const up = await startMockUpstream();
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4114',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
+
+  // /p/m/550 — movie has trailers, should serve HTML
+  const r1 = await fetch(`http://127.0.0.1:${srv.port}/p/m/550`);
+  assert.equal(r1.status, 200);
+  const html1 = await r1.text();
+  assert.match(html1, /dQw4w9WgXcQ/, 'movie player embeds the YouTube key');
+
+  // /p/s/550 — series has no trailers in mock, should 404
+  const r2 = await fetch(`http://127.0.0.1:${srv.port}/p/s/550`);
+  assert.equal(r2.status, 404, 'series-only player returns 404 when no trailers');
+});
+
 test('GET /p/:id serves a "just play" HTML player page', async (t) => {
   const up = await startMockUpstream();
   const tmdb = await startMockTmdb();

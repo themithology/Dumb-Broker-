@@ -277,8 +277,9 @@ function tmdbVideosHeaders() {
 
 // Resolve an id to TMDB movie/tv ids. TMDB ids are used directly; IMDb ids
 // go through the /find endpoint with external_source=imdb_id.
-async function resolveTmdbIds(id) {
-  const cacheKey = `find:${id}`;
+// kindFilter: 'movie' | 'series' | null — when set, only returns that kind.
+async function resolveTmdbIds(id, kindFilter) {
+  const cacheKey = `find:${id}:${kindFilter || 'all'}`;
   const cached = TMDB_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -286,16 +287,20 @@ async function resolveTmdbIds(id) {
   try {
     if (/^\d+$/.test(id)) {
       // TMDB id — try movie, then tv (ids are separate namespaces).
-      out.push({ tmdbId: id, kind: 'movie' });
-      out.push({ tmdbId: id, kind: 'series' });
+      if (!kindFilter || kindFilter === 'movie') out.push({ tmdbId: id, kind: 'movie' });
+      if (!kindFilter || kindFilter === 'series') out.push({ tmdbId: id, kind: 'series' });
     } else if (/^tt\d+$/.test(id)) {
       const base = `${CONFIG.TMDB_API_BASE}/find/${encodeURIComponent(id)}?external_source=imdb_id`;
       const url = CONFIG.TMDB_ACCESS_TOKEN ? base : `${base}&api_key=${encodeURIComponent(CONFIG.TMDB_API_KEY)}`;
       const res = await fetch(url, { headers: tmdbVideosHeaders(), signal: AbortSignal.timeout(10000) });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.movie_results) && data.movie_results[0]) out.push({ tmdbId: String(data.movie_results[0].id), kind: 'movie' });
-        if (Array.isArray(data.tv_results) && data.tv_results[0]) out.push({ tmdbId: String(data.tv_results[0].id), kind: 'series' });
+        if (!kindFilter || kindFilter === 'movie') {
+          if (Array.isArray(data.movie_results) && data.movie_results[0]) out.push({ tmdbId: String(data.movie_results[0].id), kind: 'movie' });
+        }
+        if (!kindFilter || kindFilter === 'series') {
+          if (Array.isArray(data.tv_results) && data.tv_results[0]) out.push({ tmdbId: String(data.tv_results[0].id), kind: 'series' });
+        }
       }
     }
   } catch {
@@ -554,8 +559,8 @@ function originBase(req) {
   return `${proto}://${req.headers.host}`;
 }
 
-async function collectTrailers(id) {
-  const ids = await resolveTmdbIds(id);
+async function collectTrailers(id, kindFilter) {
+  const ids = await resolveTmdbIds(id, kindFilter);
   const all = [];
   const failed = [];
   for (const { tmdbId, kind } of ids) {
@@ -569,25 +574,30 @@ async function collectTrailers(id) {
   return { all, failed };
 }
 
-async function handleTrailers(req, res, u, id) {
-  const { all, failed } = await collectTrailers(id);
-  if (!all.length) {
-    return send(res, 404, { error: 'no trailers found', input_id: id, failed_upstreams: failed });
+async function handleTrailers(req, res, u, id, kindFilter) {
+  try {
+    const { all, failed } = await collectTrailers(id, kindFilter);
+    if (!all.length) {
+      return send(res, 404, { error: 'no trailers found', input_id: id, failed_upstreams: failed });
+    }
+    const best = pickBest(all) || all[0];
+    const yt = all.find((t) => t.site === 'youtube') || best;
+    const base = originBase(req);
+    return send(res, 200, {
+      input_id: id,
+      kind: yt.kind,
+      kind_filter: kindFilter || 'all',
+      tmdb_id: yt.tmdb_id,
+      count: all.length,
+      best: { key: yt.key, site: yt.site, name: yt.name, type: yt.type, size: yt.size },
+      stream_url: `${base}/y/${yt.key}`,
+      player_url: `${base}/p/${id}${kindFilter === 'movie' ? '/m' : kindFilter === 'series' ? '/s' : ''}`,
+      trailers: all,
+      failed_upstreams: all.length ? [] : failed,
+    });
+  } catch (e) {
+    return send(res, 500, { error: `trailer lookup failed: ${e.message}`, input_id: id });
   }
-  const best = pickBest(all) || all[0];
-  const yt = all.find((t) => t.site === 'youtube') || best;
-  const base = originBase(req);
-  return send(res, 200, {
-    input_id: id,
-    tmdb_id: yt.tmdb_id,
-    kind: yt.kind,
-    count: all.length,
-    best: { key: yt.key, site: yt.site, name: yt.name, type: yt.type, size: yt.size },
-    stream_url: `${base}/y/${yt.key}`,
-    player_url: `${base}/p/${id}`,
-    trailers: all,
-    failed_upstreams: all.length ? [] : failed,
-  });
 }
 
 function playerHtml(key) {
@@ -616,11 +626,15 @@ video{max-width:100vw;max-height:100vh;width:auto;height:auto}</style></head>
 </script></body></html>`;
 }
 
-async function handlePlayer(req, res, u, id) {
-  const { all } = await collectTrailers(id);
-  const yt = all.find((t) => t.site === 'youtube') || pickBest(all);
-  if (!yt) return send(res, 404, { error: 'no trailer available', input_id: id });
-  return send(res, 200, playerHtml(yt.key), 'text/html');
+async function handlePlayer(req, res, u, id, kindFilter) {
+  try {
+    const { all } = await collectTrailers(id, kindFilter);
+    const yt = all.find((t) => t.site === 'youtube') || pickBest(all);
+    if (!yt) return send(res, 404, { error: 'no trailer available', input_id: id });
+    return send(res, 200, playerHtml(yt.key), 'text/html');
+  } catch (e) {
+    return send(res, 500, { error: `player lookup failed: ${e.message}`, input_id: id });
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -893,10 +907,21 @@ const server = http.createServer(async (req, res) => {
     if (ym) return handleManifest(req, res, u, ym[1]);
 
     let tm = p.match(/^\/t\/((?:tt\d+)|\d+)\/?$/);
-    if (tm) return handleTrailers(req, res, u, tm[1]);
+    if (tm) return handleTrailers(req, res, u, tm[1], null);
+
+    // /t/m/:id — force movie namespace; /t/s/:id — force series namespace
+    let tmm = p.match(/^\/t\/m\/((?:tt\d+)|\d+)\/?$/);
+    if (tmm) return handleTrailers(req, res, u, tmm[1], 'movie');
+    let tsm = p.match(/^\/t\/s\/((?:tt\d+)|\d+)\/?$/);
+    if (tsm) return handleTrailers(req, res, u, tsm[1], 'series');
 
     let pm = p.match(/^\/p\/((?:tt\d+)|\d+)\/?$/);
-    if (pm) return handlePlayer(req, res, u, pm[1]);
+    if (pm) return handlePlayer(req, res, u, pm[1], null);
+
+    let pmm = p.match(/^\/p\/m\/((?:tt\d+)|\d+)\/?$/);
+    if (pmm) return handlePlayer(req, res, u, pmm[1], 'movie');
+    let psm = p.match(/^\/p\/s\/((?:tt\d+)|\d+)\/?$/);
+    if (psm) return handlePlayer(req, res, u, psm[1], 'series');
 
     if (p === '/mute' && req.method === 'POST') return handleMute(req, res, u, true);
     if (p === '/unmute' && req.method === 'POST') return handleMute(req, res, u, false);
@@ -911,7 +936,7 @@ const server = http.createServer(async (req, res) => {
 
     return send(res, 404, {
       error: 'not found',
-      usage: 'GET /m/:id  |  GET /s/:id/:season/:episode  |  GET /t/:id  |  GET /p/:id  |  GET /y/:key',
+      usage: 'GET /m/:id  |  GET /s/:id/:season/:episode  |  GET /t/:id  |  GET /t/m/:id  |  GET /t/s/:id  |  GET /p/:id  |  GET /p/m/:id  |  GET /p/s/:id  |  GET /y/:key',
     });
   } catch (e) {
     console.error('request failed', e);

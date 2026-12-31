@@ -14,7 +14,11 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 | `GET /m/:id` | Movie subtitles — `:id` is a TMDB id (`550`) **or** an IMDb id (`tt0137523`) |
 | `GET /s/:id/:season/:episode` | Episode subtitles — `:id` is a TMDB id **or** an IMDb id |
 | `GET /t/:id` | Trailer list (movie + TV) — returns JSON with stream + player URLs |
+| `GET /t/m/:id` | Trailer list — **movie only** (disambiguates same TMDB id as movie vs series) |
+| `GET /t/s/:id` | Trailer list — **series only** (forces the TV namespace) |
 | `GET /p/:id` | Built-in "just play" trailer player page (adaptive, no controls) |
+| `GET /p/m/:id` | Player page — movie only (same kind filter as `/t/m/`) |
+| `GET /p/s/:id` | Player page — series only (same kind filter as `/t/s/`) |
 | `GET /y/:key` | DASH manifest for a YouTube video key (adaptive bitrate) |
 | `GET /y?u=URL` | SSRF-guarded YouTube/Google segment proxy |
 | `POST /mute?key=...` | Mute a stream (host-site control) |
@@ -124,9 +128,15 @@ quality controls, the player just plays and adapts automatically.
 - **`GET /t/:id`** — returns the trailer list as JSON. Each entry has the YouTube/Vimeo
   key, name, type, and an `embed_url`. The response also includes `stream_url` (the
   DASH manifest) and `player_url` (the built-in player page) for the best trailer.
+  **Note:** a bare TMDB id may exist in both the movie and series namespaces. Use
+  `/t/m/:id` or `/t/s/:id` to force a specific namespace and avoid ambiguity.
+- **`GET /t/m/:id`** / **`GET /t/s/:id`** — trailer list **forced to the movie** or
+  **series** namespace. Same response shape as `/t/:id`, with `kind_filter` set to
+  `"movie"` or `"series"`. Use these when the same numeric TMDB id exists as both a
+  movie and a series.
 - **`GET /p/:id`** — a built-in player page. It loads dash.js, fetches the DASH
   manifest, and **just plays** — adaptive quality, no quality picker. Ideal to embed
-  in your host site.
+  in your host site. `/p/m/:id` and `/p/s/:id` apply the same movie/series filter.
 - **`GET /y/:key`** — the DASH manifest for a YouTube video key. Built from YouTube's
   InnerTube API (ANDROID client, no key needed) and proxied through the server so the
   browser can fetch every segment.
