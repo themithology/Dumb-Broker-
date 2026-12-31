@@ -480,12 +480,15 @@ async function ytdlExtract(key) {
   // format URLs are signed for that client but need more than just a UA.
   let lastError = '';
   for (const client of YT_CLIENT_LADDER) {
+    const t0 = Date.now();
     const { stdout, stderr, code } = await runYtDlp(key, client);
+    const elapsed = Date.now() - t0;
     // With -J, yt-dlp can exit non-zero (e.g. "Requested format is not
     // available") but still write valid JSON to stdout. Parse stdout
     // regardless of exit code — only skip if stdout is empty/unparseable.
     if (!stdout) {
-      lastError = `yt-dlp (${client}) exited ${code}: ${stderr.slice(0, 400)}`;
+      lastError = `yt-dlp (${client}) exited ${code}: ${stderr.slice(0, 300)}`;
+      console.error(`[ytdl] ${client}: NO OUTPUT (code ${code}, ${elapsed}ms) — ${stderr.slice(0, 200)}`);
       continue;
     }
     try {
@@ -498,6 +501,7 @@ async function ytdlExtract(key) {
         if (f.url.includes('hls_playlist')) return false;
         return true;
       });
+      console.error(`[ytdl] ${client}: extracted ${formats.length} format(s) (${elapsed}ms, code ${code})`);
       if (formats.length > 0) {
         // Validate: fetch a small range from the first format URL to confirm
         // segments actually work for this client. Some clients return format
@@ -505,31 +509,38 @@ async function ytdlExtract(key) {
         const probeUrl = formats[0].url;
         const probeUA = YT_CLIENT_UA[client] || UA;
         let probeOk = false;
+        let probeStatus = 0;
         try {
           const probeRes = await fetch(probeUrl, {
             headers: { 'User-Agent': probeUA, Range: 'bytes=0-1023' },
             signal: AbortSignal.timeout(10000),
           });
+          probeStatus = probeRes.status;
           probeOk = probeRes.ok || probeRes.status === 206;
-        } catch {
+        } catch (e) {
+          probeStatus = 0;
           probeOk = false;
         }
+        console.error(`[ytdl] ${client}: probe status=${probeStatus}, ok=${probeOk}`);
         if (probeOk) {
           const out = { formats, error: null, client };
           YT_CACHE.set(cacheKey, out);
           return out;
         }
-        lastError = `yt-dlp (${client}) format URLs 403 at segment level`;
+        lastError = `yt-dlp (${client}) format URLs ${probeStatus} at segment level`;
       } else {
         lastError = `yt-dlp (${client}) returned no playable formats`;
+        console.error(`[ytdl] ${client}: no playable formats (raw format count: ${(data.formats || []).length})`);
       }
     } catch (e) {
       lastError = `yt-dlp (${client}) JSON parse error: ${e.message}`;
+      console.error(`[ytdl] ${client}: JSON parse error: ${e.message}`);
     }
   }
 
   const out = { formats: [], error: lastError || 'yt-dlp failed for all player clients' };
   YT_CACHE.set(cacheKey, out);
+  console.error(`[ytdl] ALL CLIENTS FAILED for ${key}: ${lastError}`);
   return out;
 }
 
