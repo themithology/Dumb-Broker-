@@ -563,10 +563,15 @@ async function ytdlExtract(key) {
 
 // Find the byte length of the fMP4 init segment (everything before the first
 // `moof` box) by probing the start of the stream.
+// Also caches the full fetched buffer so the segment proxy can serve from
+// cache instead of re-fetching — the URL is time/IP-bound and only valid
+// in the instant after extraction. By the time the proxy tries to fetch,
+// YouTube returns 403.
+const SEGMENT_CACHE = new Map(); // url -> Buffer (1MB from probe)
 async function probeInitLen(url) {
   const ck = `init:${url}`;
-  const cached = YT_CACHE.get(ck);
-  if (cached !== undefined) return cached;
+  const cachedLen = YT_CACHE.get(ck);
+  if (cachedLen !== undefined) return cachedLen;
   let len = 1024; // fallback
   try {
     const res = await fetch(url, {
@@ -574,6 +579,8 @@ async function probeInitLen(url) {
       signal: AbortSignal.timeout(10000),
     });
     const buf = Buffer.from(await res.arrayBuffer());
+    // Cache the full buffer for the segment proxy to serve.
+    SEGMENT_CACHE.set(url, buf);
     const idx = buf.indexOf('moof');
     if (idx > 0) len = idx;
   } catch {
@@ -654,11 +661,12 @@ async function handleManifest(req, res, u, key) {
 // SSRF-guarded segment proxy for YouTube/Google hosts. Forwards Range headers
 // so the browser can do byte-range segment requests.
 //
-// KEY: YouTube rejects small Range requests (e.g. bytes=0-4095) with 403 on
-// datacenter IPs for VIP/fvip format URLs, but accepts large ones (1MB).
-// The probe (probeInitLen) uses bytes=0-1048575 and gets 206. So the proxy
-// always fetches with a large Range, then slices the response to match the
-// client's requested range.
+// KEY: YouTube format URLs are time/IP-bound — they're only valid in the
+// instant after yt-dlp extraction. The probe (probeInitLen) fetches the URL
+// during MPD generation and gets 206, but by the time the proxy tries to
+// re-fetch (seconds later), YouTube returns 403. So the proxy serves from
+// the SEGMENT_CACHE (populated by the probe) when available, and only
+// falls back to a live fetch for URLs not in cache.
 async function handleSegment(req, res, u) {
   const target = u.searchParams.get('u');
   if (!target) return send(res, 400, { error: 'missing ?u=' });
@@ -672,59 +680,69 @@ async function handleSegment(req, res, u) {
   if (isPrivateHost(t.hostname)) return send(res, 403, { error: 'blocked host' });
   if (!YT_HOST_RE.test(t.hostname.toLowerCase())) return send(res, 403, { error: 'blocked host' });
 
-  try {
-    // Parse the client's requested range.
-    const clientRange = req.headers.range;
-    let start = 0, end = -1;
-    if (clientRange) {
-      const m = /bytes=(\d+)-(\d*)/.exec(clientRange);
-      if (m) {
-        start = parseInt(m[1], 10);
-        end = m[2] ? parseInt(m[2], 10) : -1;
-      }
+  // Parse the client's requested range.
+  const clientRange = req.headers.range;
+  let start = 0, end = -1;
+  if (clientRange) {
+    const m = /bytes=(\d+)-(\d*)/.exec(clientRange);
+    if (m) {
+      start = parseInt(m[1], 10);
+      end = m[2] ? parseInt(m[2], 10) : -1;
     }
-    // Always fetch with a large Range (1MB) — YouTube rejects small ranges
-    // on datacenter IPs. The probe uses the same 1MB range and succeeds.
-    const h = { 'User-Agent': UA, Range: 'bytes=0-1048575' };
-    const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
-    if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
+  }
 
-    // Read the full response buffer.
-    const fullBuf = Buffer.from(await sub.arrayBuffer());
-
-    // Slice to the client's requested range. If the client asked for a range
-    // beyond what we fetched, return what we have (206 with correct range).
-    let outBuf = fullBuf;
-    let respStatus = sub.status;
-    let respRange = null;
+  // Slice a buffer to the client's requested range, returning the right
+  // status code and Content-Range header.
+  function sliceBuf(buf, totalLen) {
+    let outBuf = buf;
+    let status = 200;
+    let range = null;
     if (clientRange && start > 0) {
-      if (start >= fullBuf.length) {
-        // Requested range beyond fetched data — return 416.
-        return send(res, 416, { error: 'range not satisfiable' });
-      }
-      const sliceEnd = end > 0 && end < fullBuf.length ? end : fullBuf.length - 1;
-      outBuf = fullBuf.slice(start, sliceEnd + 1);
-      respStatus = 206;
-      respRange = `bytes ${start}-${sliceEnd}/${fullBuf.length}`;
+      if (start >= buf.length) return null; // 416
+      const sliceEnd = end > 0 && end < buf.length ? end : buf.length - 1;
+      outBuf = buf.slice(start, sliceEnd + 1);
+      status = 206;
+      range = `bytes ${start}-${sliceEnd}/${totalLen}`;
     } else if (clientRange) {
-      // bytes=0-N: slice if N < fetched length.
-      const sliceEnd = end > 0 && end < fullBuf.length ? end : fullBuf.length - 1;
-      outBuf = fullBuf.slice(0, sliceEnd + 1);
-      respStatus = 206;
-      respRange = `bytes 0-${sliceEnd}/${fullBuf.length}`;
+      const sliceEnd = end > 0 && end < buf.length ? end : buf.length - 1;
+      outBuf = buf.slice(0, sliceEnd + 1);
+      status = 206;
+      range = `bytes 0-${sliceEnd}/${totalLen}`;
     }
+    return { outBuf, status, range };
+  }
 
+  function sendBuf(buf, totalLen) {
+    const sliced = sliceBuf(buf, totalLen);
+    if (!sliced) return send(res, 416, { error: 'range not satisfiable' });
     const headers = {
-      'Content-Type': sub.headers.get('content-type') || 'application/octet-stream',
+      'Content-Type': 'application/octet-stream',
       'Accept-Ranges': 'bytes',
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'public, max-age=3600',
-      'Content-Length': String(outBuf.length),
+      'Content-Length': String(sliced.outBuf.length),
     };
-    if (respRange) headers['Content-Range'] = respRange;
-    res.writeHead(respStatus, headers);
-    res.write(outBuf);
+    if (sliced.range) headers['Content-Range'] = sliced.range;
+    res.writeHead(sliced.status, headers);
+    res.write(sliced.outBuf);
     res.end();
+  }
+
+  try {
+    // 1. Serve from cache (populated by probe during MPD generation).
+    const cached = SEGMENT_CACHE.get(target);
+    if (cached) {
+      return sendBuf(cached, cached.length);
+    }
+
+    // 2. Fallback: live fetch. May fail with 403 if URL is stale.
+    const h = { 'User-Agent': UA, Range: 'bytes=0-1048575' };
+    const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
+    if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
+    const fullBuf = Buffer.from(await sub.arrayBuffer());
+    // Cache it for future requests.
+    SEGMENT_CACHE.set(target, fullBuf);
+    return sendBuf(fullBuf, fullBuf.length);
   } catch (e) {
     return send(res, 502, { error: `proxy failed: ${e.message}` });
   }
