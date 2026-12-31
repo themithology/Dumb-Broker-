@@ -1826,11 +1826,13 @@ async function downloadWarpBinaries() {
   return { wgcfPath, wireproxyPath };
 }
 
-// Run wgcf with args.
+// Run wgcf with args. Runs in WARP_DIR so wgcf generate creates
+// wgcf.conf in the right place (wgcf writes to cwd by default).
 function wgcf(args, opts = {}) {
   return spawnSync(path.join(CONFIG.WARP_DIR, 'wgcf'), args, {
     stdio: opts.stdio || 'pipe',
     timeout: opts.timeout || 30000,
+    cwd: CONFIG.WARP_DIR,
   });
 }
 
@@ -1926,6 +1928,13 @@ function startWireproxy(wireproxyPath) {
       console.warn(`[warp] wgcf generate failed: ${genOut.slice(0, 200)}`);
       return false;
     }
+    // Verify the config file was actually created
+    if (!existsSync(configPath)) {
+      console.warn(`[warp] wgcf generate exited 0 but ${configPath} still missing`);
+      console.warn(`[warp] wgcf generate output: ${genOut.slice(0, 200) || '(empty)'}`);
+      return false;
+    }
+    console.log(`[warp] wgcf.conf generated at ${configPath}`);
   }
 
   // Add SOCKS5 section to the config if not present
