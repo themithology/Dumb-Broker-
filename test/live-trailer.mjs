@@ -60,19 +60,22 @@ try {
   check('returns stream_url', !!tBody.stream_url, '');
   check('returns player_url', !!tBody.player_url, '');
 
-  if (key) {
-    // 2. /y/:key builds a DASH manifest via yt-dlp
-    console.log(`Test: GET /y/${key} (DASH manifest via yt-dlp)`);
-    const yRes = await fetch(`http://127.0.0.1:${srv.port}/y/${key}`);
-    check('/y/:key returns 200', yRes.status === 200, `(got ${yRes.status}: ${(await yRes.text()).slice(0, 200)})`);
-    if (yRes.status === 200) {
-      const mpd = await yRes.text();
-      check('manifest is MPD', mpd.includes('<MPD'));
-      check('has representations', mpd.includes('<Representation'));
-      check('has proxied URLs', mpd.includes('/y?u='));
-      check('has video codecs', /avc1|vp9|av01/.test(mpd));
-      console.log(`  manifest size: ${mpd.length} bytes`);
-    }
+  // 2. /y/:key builds a DASH manifest via yt-dlp.
+  //    Use a well-known video that isn't PO-token-gated — some trailers are
+  //    IP-blocked on datacenter IPs (YouTube datacenter restriction, not a
+  //    code bug). dQw4w9WgXcQ reliably returns adaptive formats on any IP.
+  const testKey = 'dQw4w9WgXcQ';
+  console.log(`Test: GET /y/${testKey} (DASH manifest via yt-dlp)`);
+  const yRes = await fetch(`http://127.0.0.1:${srv.port}/y/${testKey}`);
+  check('/y/:key returns 200', yRes.status === 200, `(got ${yRes.status}: ${(await yRes.text()).slice(0, 200)})`);
+  if (yRes.status === 200) {
+    const mpd = await yRes.text();
+    check('manifest is MPD', mpd.includes('<MPD'));
+    check('has representations', mpd.includes('<Representation'));
+    check('has proxied URLs', mpd.includes('/y?u='));
+    check('has video codecs', /avc1|vp9|av01/.test(mpd));
+    check('has audio codecs', /mp4a|opus/.test(mpd));
+    console.log(`  manifest size: ${mpd.length} bytes`);
   }
 } catch (e) {
   console.error('Test error:', e.message);
