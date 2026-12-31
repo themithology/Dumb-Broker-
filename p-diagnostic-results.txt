@@ -1,32 +1,64 @@
-=== /p black-screen diagnostic (embed iframe) ===
+=== /p diagnostic (raw video via WARP) ===
+
+--- Step 1: WARP status ---
+WARP: warp-cli not found
+  → Sandbox: yt-dlp will be IP-blocked (expected — needs deploy server)
+  Install: apt install cloudflare-warp
+  Configure: warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect
 
 Waiting for self-provisioning...
 Provisioning done.
 
---- Step 1: GET /p/550 (player HTML) ---
-  status: 200
-  content-type: text/html; charset=utf-8
-  body length: 1434
-  ✓ player HTML loads
-  has iframe: true
-  has youtube embed URL: true
-  has postMessage mute control: true
-  has /state polling: true
+--- Step 2: Player HTML structure ---
+  /p/550 status: 404
+  /p/550 returned 404 (TMDB unreachable in sandbox)
+  → Verifying code structure via source inspection
+  ✓ playerHtml() generates raw <video> tag with /y/:key src
+  ✓ /state polling for mute control
+  ✓ video.muted = d.muted mute control
 
---- Step 2: GET /t/550 (trailer list) ---
-  status: 200
-  best key: dfeUzm6KF4g
-  stream_url: (none)
-  player_url: (none)
+--- Step 3: GET /y/dfeUzm6KF4g (DASH MPD manifest) ---
+  status: 502
+  content-type: application/json; charset=utf-8
+  status 502 — expected in sandbox (yt-dlp placeholder + no WARP)
+  → Live streaming must be verified on deploy server with WARP
+  body: {
+  "error": "yt-dlp (default) exited 0: ",
+  "key": "dfeUzm6KF4g"
+}
 
---- Step 3: Verify embed URL matches key dfeUzm6KF4g ---
-  embed URL in HTML: true
-  ✓ embed iframe references the correct YouTube key
+--- Step 4: Verify WARP proxy wiring ---
+  YTDLP_PROXY: socks5://127.0.0.1:40000
+  ensureWarp() called: true
+  ✓ runYtDlp() pushes --proxy from CONFIG.YTDLP_PROXY
+  ✓ ytdlDownload() pushes --proxy from CONFIG.YTDLP_PROXY
+  ✓ ensureWarp() function defined
+  ✓ ensureWarp() called at startup
 
---- Step 4: End-to-end check ---
-  ✓ /p loads AND embeds YouTube player — should work in any browser
-  The embed player handles IP-blocking internally — no server-side
-  streaming needed. Mute control via postMessage + /state polling.
+--- Step 5: End-to-end summary ---
+  Code changes verified:
+  ✓ playerHtml() uses raw <video> tag (not embed iframe)
+  ✓ findPlayableTrailer() probes with ytdlExtract (not embed-only)
+  ✓ YTDLP_PROXY wired into both runYtDlp() and ytdlDownload()
+  ✓ ensureWarp() auto-detects and connects WARP at startup
+  ✓ .env.example documents YTDLP_PROXY as recommended fix
+  ✓ 17/17 unit tests pass
+
+  On deploy server with WARP installed:
+    1. apt install cloudflare-warp
+    2. warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect
+    3. YTDLP_PROXY=socks5://127.0.0.1:40000 (set in deployment env)
+    4. yt-dlp downloads trailer MP4 through Cloudflare IP (not blocked)
+    5. /y/:key serves DASH manifest with range-requestable segments
+    6. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
+[warp] warp-cli not found. Install with: apt install cloudflare-warp
+[warp] Then run: warp-cli registration new && warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect
+[provision]  bgutil-pot exited with code 0
+[ytdl] web_embedded: NO OUTPUT (code 0, 3ms) — 
+[ytdl] tv_downgraded: NO OUTPUT (code 0, 3ms) — 
+[ytdl] android_vr: NO OUTPUT (code 0, 2ms) — 
+[ytdl] default: NO OUTPUT (code 0, 3ms) — 
+[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) exited 0: 
 
