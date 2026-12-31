@@ -403,6 +403,16 @@ const YT_CACHE = makeCache(60 * 60 * 1000); // yt-dlp responses, 1h (URLs expire
 // then fall back to the default web client (which uses the POT provider).
 const YT_CLIENT_LADDER = ['tv_downgraded', 'android_vr', 'web_embedded', 'default'];
 
+// User-Agent per player client. Format URLs are signed for the client that
+// extracted them — the segment proxy MUST send the matching UA or YouTube
+// returns 403. These are the UAs yt-dlp itself uses per client.
+const YT_CLIENT_UA = {
+  tv_downgraded: 'Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15',
+  android_vr: 'com.google.android.apps.youtube.vr.oculus/1.61.44 (Linux; U; Android 12; eureka-user Build/SQ3A.220605.009.A1) gzip',
+  web_embedded: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  default: UA,
+};
+
 // Run yt-dlp once with a specific player client. Returns { stdout, stderr, code }.
 function runYtDlp(key, playerClient) {
   const url = `https://www.youtube.com/watch?v=${key}`;
@@ -514,6 +524,10 @@ function escapeXml(s) {
 // Build a DASH MPD manifest from yt-dlp adaptive formats, rewriting every
 // segment URL to route through this server's segment proxy.
 async function buildDashMpd(proxyBase, formats, client) {
+  const clientUA = YT_CLIENT_UA[client] || UA;
+  // Encode the client UA so the segment proxy can send the matching User-Agent.
+  // Format URLs are signed for the extracting client's UA — wrong UA = 403.
+  const uaParam = `&ua=${encodeURIComponent(clientUA)}`;
   // yt-dlp formats: video-only has vcodec !== 'none'; audio-only has acodec
   // !== 'none' and vcodec === 'none'.
   const videos = formats
@@ -533,7 +547,7 @@ async function buildDashMpd(proxyBase, formats, client) {
     .filter((p) => p.f.vcodec && p.f.vcodec !== 'none')
     .map((p) => {
       const f = p.f;
-      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}`;
+      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}${uaParam}`;
       return `      <Representation id="${f.itag}" bandwidth="${f.vbr || f.bitrate || 1000000}" width="${f.width || 0}" height="${f.height || 0}" codecs="${escapeXml(f.vcodec || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
     }).join('\n');
 
@@ -541,7 +555,7 @@ async function buildDashMpd(proxyBase, formats, client) {
     .filter((p) => p.f.acodec && p.f.acodec !== 'none')
     .map((p) => {
       const f = p.f;
-      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}`;
+      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}${uaParam}`;
       return `      <Representation id="${f.itag}" bandwidth="${f.abr || f.bitrate || 100000}" codecs="${escapeXml(f.acodec || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
     }).join('\n');
 
@@ -581,7 +595,10 @@ async function handleSegment(req, res, u) {
   if (!YT_HOST_RE.test(t.hostname.toLowerCase())) return send(res, 403, { error: 'blocked host' });
 
   try {
-    const h = { 'User-Agent': UA };
+    // Use the client-specific User-Agent from the MPD, if present.
+    // Format URLs are signed for the extracting client's UA — wrong UA = 403.
+    const clientUA = u.searchParams.get('ua');
+    const h = { 'User-Agent': clientUA || UA };
     if (req.headers.range) h.Range = req.headers.range;
     const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
     if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
