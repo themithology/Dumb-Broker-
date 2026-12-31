@@ -38,6 +38,6 @@ POT_PROVIDER_URL=(empty)
 [ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: extracted 5 format(s) (3189ms, code 0)
+[ytdl] android_vr: extracted 5 format(s) (2531ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
 
