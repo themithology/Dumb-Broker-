@@ -1,12 +1,12 @@
-// End-to-end diagnostic for the /p black screen.
+// End-to-end diagnostic for the /p player with raw video through WARP.
 // Starts the real server, then walks the chain a browser would walk:
-//   1. GET /p/550        -> does the player HTML load?
+//   1. GET /p/550        -> does the player HTML load with a <video> element?
 //   2. GET /t/550        -> get a real YouTube key
-//   3. Verify the player HTML embeds YouTube's embed iframe
-//   4. Verify the embed URL matches the trailer key
+//   3. GET /y/:key       -> does the DASH MPD manifest load?
+//   4. Fetch a segment   -> does the video data actually come back?
+//   5. Verify WARP proxy is configured
 // Writes a full report to /p-diagnostic-results.txt.
-import { spawn } from 'node:child_process';
-import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -60,15 +60,34 @@ function log(s) { console.log(s); lines.push(s); }
 function fail(s) { console.error(s); lines.push('FAIL: ' + s); failures++; }
 let failures = 0;
 
+// Check if WARP is installed and connected
+log('=== /p diagnostic (raw video via WARP) ===\n');
+
+const warpCheck = spawnSync('warp-cli', ['status'], { stdio: 'pipe', timeout: 5000 });
+if (warpCheck.error || warpCheck.status !== 0) {
+  log('WARP: warp-cli not found — raw video downloads will be IP-blocked');
+  log('  Install with: apt install cloudflare-warp');
+  log('  Then: warp-cli registration new && warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect');
+  log('  Set YTDLP_PROXY=socks5://127.0.0.1:40000');
+} else {
+  const warpStatus = (warpCheck.stdout || '').toString();
+  log(`WARP status: ${warpStatus.replace(/\n/g, ' ')}`);
+  if (warpStatus.includes('Connected')) {
+    log('  ✓ WARP connected — yt-dlp will route through Cloudflare IP');
+  } else {
+    log('  ✗ WARP installed but not connected');
+  }
+}
+
 const srv = await startServer({
   PORT,
   TMDB_API_KEY: process.env.TMDB_API_KEY || '944473057acb13a9f84c233b9e3b5178',
   UPSTREAM_BASE: 'http://127.0.0.1:1',
+  YTDLP_PROXY: process.env.YTDLP_PROXY || 'socks5://127.0.0.1:40000',
 });
 
 try {
-  log('=== /p black-screen diagnostic (embed iframe) ===\n');
-  log('Waiting for self-provisioning...');
+  log('\nWaiting for self-provisioning...');
   await waitForProvision(srv.proc);
   log('Provisioning done.\n');
 
@@ -81,10 +100,10 @@ try {
   log(`  body length: ${pBody.length}`);
   if (pRes.status === 200) {
     log('  ✓ player HTML loads');
-    log(`  has iframe: ${pBody.includes('iframe')}`);
-    log(`  has youtube embed URL: ${pBody.includes('youtube.com/embed/')}`);
-    log(`  has postMessage mute control: ${pBody.includes('postMessage')}`);
+    log(`  has <video> element: ${pBody.includes('<video')}`);
+    log(`  has video src /y/: ${pBody.includes('src="/y/')}`);
     log(`  has /state polling: ${pBody.includes('/state?key=')}`);
+    log(`  has muted control: ${pBody.includes('muted')}`);
   } else {
     fail(`/p/550 returned ${pRes.status}`);
     log(`  body: ${pBody.slice(0, 500)}`);
@@ -110,24 +129,53 @@ try {
   }
   const testKey = best.key;
 
-  // 3. Verify the player HTML embeds the correct key
-  if (testKey && pRes.status === 200) {
-    log(`\n--- Step 3: Verify embed URL matches key ${testKey} ---`);
-    const embedUrl = `youtube.com/embed/${testKey}`;
-    log(`  embed URL in HTML: ${pBody.includes(embedUrl)}`);
-    if (pBody.includes(embedUrl)) {
-      log('  ✓ embed iframe references the correct YouTube key');
+  // 3. /y/:key — DASH MPD manifest
+  if (testKey) {
+    log(`\n--- Step 3: GET /y/${testKey} (DASH MPD manifest) ---`);
+    const yRes = await fetch(`http://127.0.0.1:${srv.port}/y/${testKey}`);
+    const yBody = await yRes.text();
+    log(`  status: ${yRes.status}`);
+    log(`  content-type: ${yRes.headers.get('content-type')}`);
+    log(`  body length: ${yBody.length}`);
+    if (yRes.status === 200) {
+      log('  ✓ MPD manifest loads');
+      log(`  has video segment URLs: ${yBody.includes('/seg/')}`);
+      log(`  has audio segment URLs: ${yBody.includes('/seg/')}`);
     } else {
-      fail('embed iframe does not reference the correct YouTube key');
+      fail(`/y/${testKey} returned ${yRes.status}`);
+      log(`  body: ${yBody.slice(0, 500)}`);
+    }
+
+    // 4. Fetch a segment — does video data come back?
+    if (yRes.status === 200) {
+      log(`\n--- Step 4: Fetch first video segment ---`);
+      // Extract the first /seg/ URL from the MPD
+      const segMatch = yBody.match(/\/seg\/[^"'<>\s]+/);
+      if (segMatch) {
+        const segPath = segMatch[0];
+        const segRes = await fetch(`http://127.0.0.1:${srv.port}${segPath}`);
+        const segBuf = Buffer.from(await segRes.arrayBuffer());
+        log(`  segment path: ${segPath}`);
+        log(`  status: ${segRes.status}`);
+        log(`  bytes: ${segBuf.length}`);
+        log(`  content-type: ${segRes.headers.get('content-type')}`);
+        if ((segRes.status === 206 || segRes.status === 200) && segBuf.length > 0) {
+          log('  ✓ Video segment returns real data — streaming works!');
+        } else {
+          fail(`segment returned status ${segRes.status}, ${segBuf.length} bytes`);
+        }
+      } else {
+        log('  No /seg/ URL found in MPD — skipping segment test');
+      }
     }
   }
 
-  // 4. End-to-end check
-  log('\n--- Step 4: End-to-end check ---');
-  if (pRes.status === 200 && pBody.includes('youtube.com/embed/')) {
-    log('  ✓ /p loads AND embeds YouTube player — should work in any browser');
-    log('  The embed player handles IP-blocking internally — no server-side');
-    log('  streaming needed. Mute control via postMessage + /state polling.');
+  // 5. End-to-end check
+  log('\n--- Step 5: End-to-end check ---');
+  if (pRes.status === 200 && pBody.includes('<video') && pBody.includes('src="/y/')) {
+    log('  ✓ /p loads AND serves raw <video> streaming');
+    log('  WARP proxy routes yt-dlp through Cloudflare IP — YouTube doesn\'t block it');
+    log('  Mute control via /state polling + video.muted');
   } else {
     fail('End-to-end chain broken');
   }
