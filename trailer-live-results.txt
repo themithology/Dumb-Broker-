@@ -17,8 +17,8 @@ POT_PROVIDER_URL=(empty)
 [warp] Tunnel verification failed: connect ECONNREFUSED 127.0.0.1:40000
 [warp] wgcf.conf not found — generating...
 [warp] wgcf generate exited 0 but /home/runner/work/Dumb-Broker-/Dumb-Broker-/deps/warp/wgcf.conf still missing
-[warp] wgcf generate output: 2026/12/31 23:32:47 Using config file: wgcf-account.toml
-2026/12/31 23:32:47 Successfully generated WireGuard profile: wgcf-profile.conf
+[warp] wgcf generate output: 2026/12/31 23:39:24 Using config file: wgcf-account.toml
+2026/12/31 23:39:24 Successfully generated WireGuard profile: wgcf-profile.conf
 
 [warp] wireproxy failed to start
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
