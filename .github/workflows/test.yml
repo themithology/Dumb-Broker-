@@ -54,6 +54,8 @@ jobs:
   # Probe YouTube InnerTube API: which client returns playable adaptive formats?
   yt-probe:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
