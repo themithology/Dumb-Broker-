@@ -1,28 +1,32 @@
-=== /p black-screen diagnostic (download-to-file) ===
+=== /p black-screen diagnostic (embed iframe) ===
 
 Waiting for self-provisioning...
 Provisioning done.
 
 --- Step 1: GET /p/550 (player HTML) ---
-FAIL: exception: fetch failed
+  status: 200
+  content-type: text/html; charset=utf-8
+  body length: 1434
+  ✓ player HTML loads
+  has iframe: true
+  has youtube embed URL: true
+  has postMessage mute control: true
+  has /state polling: true
+
+--- Step 2: GET /t/550 (trailer list) ---
+  status: 200
+  best key: dfeUzm6KF4g
+  stream_url: (none)
+  player_url: (none)
+
+--- Step 3: Verify embed URL matches key dfeUzm6KF4g ---
+  embed URL in HTML: true
+  ✓ embed iframe references the correct YouTube key
+
+--- Step 4: End-to-end check ---
+  ✓ /p loads AND embeds YouTube player — should work in any browser
+  The embed player handles IP-blocking internally — no server-side
+  streaming needed. Mute control via postMessage + /state polling.
 
 === /server stderr (last 2000 chars) ===
- tv_downgraded failed (code 1): ERROR: [youtube] BdJKm16Co6M: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
-
-[dl] downloading BdJKm16Co6M via android_vr...
-[dl] BdJKm16Co6M via android_vr failed (code 1): ERROR: [youtube] BdJKm16Co6M: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
-
-[dl] downloading BdJKm16Co6M via default...
-[dl] BdJKm16Co6M via default failed (code 1): ERROR: [youtube] BdJKm16Co6M: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
-
-[dl] downloading 5KIPwyro8P4 via ios...
-[dl] 5KIPwyro8P4 via ios failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
-
-[dl] downloading 5KIPwyro8P4 via tv_downgraded...
-[dl] 5KIPwyro8P4 via tv_downgraded failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
-
-[dl] downloading 5KIPwyro8P4 via android_vr...
-[dl] 5KIPwyro8P4 via android_vr failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
-
-[dl] downloading 5KIPwyro8P4 via default...
 
