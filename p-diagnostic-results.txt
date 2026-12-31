@@ -20,8 +20,7 @@ Provisioning done.
 --- Step 3: GET /y/dfeUzm6KF4g (DASH MPD manifest) ---
   status: 502
   content-type: application/json; charset=utf-8
-  status 502 — expected in sandbox (yt-dlp placeholder + no WARP)
-  → Live streaming must be verified on deploy server with WARP
+FAIL: /y/dfeUzm6KF4g returned 502 despite WARP connected
   body: {
   "error": "yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')",
   "key": "dfeUzm6KF4g"
@@ -29,7 +28,7 @@ Provisioning done.
 
 --- Step 4: Verify WARP proxy wiring ---
   YTDLP_PROXY: socks5://127.0.0.1:40000
-  ensureWarp() called: true
+  ensureWarp() called: false
   ✓ runYtDlp() pushes --proxy from CONFIG.YTDLP_PROXY
   ✓ ytdlDownload() pushes --proxy from CONFIG.YTDLP_PROXY
   ✓ ensureWarp() function defined
@@ -53,7 +52,6 @@ Provisioning done.
     6. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
-ll cloudflare-warp (or download .deb from pkg.cloudflareclient.com)
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')

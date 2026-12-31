@@ -1,13 +1,13 @@
 === WARP daemon startup ===
 daemon binary: /bin/warp-svc
 WARP_DAEMON_RUNNING
-=== warp-cli mode proxy ===
-Error: Missing registration. Try running: "warp-cli registration new"
-exit: 1
-=== warp-cli proxy port 40000 ===
+=== warp-cli registration new ===
 Success
 exit: 0
-=== warp-cli registration new ===
+=== warp-cli mode proxy ===
+Success
+exit: 0
+=== warp-cli proxy port 40000 ===
 Success
 exit: 0
 === warp-cli connect ===
@@ -20,6 +20,12 @@ exit: 0
 === curl trace via WARP ===
   % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
                                  Dload  Upload  Total   Spent   Left   Speed
-  0      0   0      0   0      0      0      0                              0
-curl: (7) Failed to connect to www.cloudflare.com port 443 via 127.0.0.1 after 0 ms: Could not connect to server
-exit: 7
+  0      0   0      0   0      0      0      0                              0100    151   0    151   0      0   5139      0                              0100    151   0    151   0      0   5135      0                              0100    151   0    151   0      0   5131      0                              0
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>cloudflare</center>
+</body>
+</html>
+exit: 0
