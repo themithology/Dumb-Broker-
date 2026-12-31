@@ -452,8 +452,11 @@ async function ytdlExtract(key) {
   let lastError = '';
   for (const client of YT_CLIENT_LADDER) {
     const { stdout, stderr, code } = await runYtDlp(key, client);
-    if (code !== 0) {
-      lastError = `yt-dlp exited ${code} (${client}): ${stderr.slice(0, 400)}`;
+    // With -J, yt-dlp can exit non-zero (e.g. "Requested format is not
+    // available") but still write valid JSON to stdout. Parse stdout
+    // regardless of exit code — only skip if stdout is empty/unparseable.
+    if (!stdout) {
+      lastError = `yt-dlp (${client}) exited ${code}: ${stderr.slice(0, 400)}`;
       continue;
     }
     try {
