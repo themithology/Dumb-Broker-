@@ -1,0 +1,63 @@
+name: warp-stream-test
+
+# Full end-to-end streaming test through Cloudflare WARP.
+# Installs WARP on the runner, configures proxy mode, then runs the
+# /p diagnostic which tests: /p -> /y/:key -> segment proxy.
+# Proves raw video streaming works through WARP (Cloudflare IP).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'arena/**']
+
+jobs:
+  warp-stream:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Cloudflare WARP
+        run: |
+          # Add Cloudflare GPG key
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | \
+            sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          # Add repo
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ ubuntu jammy main" | \
+            sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          # Install
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloudflare-warp
+
+      - name: Configure WARP proxy mode
+        run: |
+          sudo warp-cli mode proxy
+          sudo warp-cli proxy port 40000
+          sudo warp-cli registration new || true
+          sudo warp-cli connect
+          # Verify WARP is connected
+          sleep 3
+          warp-cli status
+          echo "---"
+          # Verify we have a Cloudflare IP through WARP
+          curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace/ || true
+
+      - name: Run /p streaming diagnostic through WARP
+        env:
+          YTDLP_PROXY: socks5://127.0.0.1:40000
+        run: node test/p-diagnostic.mjs
+
+      - name: Upload diagnostic report
+        if: always()
+        run: |
+          git config user.name "ci-probe"
+          git config user.email "ci@probe.local"
+          git add p-diagnostic-results.txt
+          git commit -m "warp-stream: diagnostic report" || echo "no changes"
+          git fetch origin arena/32caeabc-dumb-broker
+          git rebase origin/arena/32caeabc-dumb-broker || true
+          git push origin arena/32caeabc-dumb-broker || true
