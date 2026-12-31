@@ -77,7 +77,16 @@ const CONFIG = {
   // WARP (free, YouTube doesn't block Cloudflare IPs) or a residential
   // proxy. Example: socks5://127.0.0.1:1080 (wireproxy/WARP) or
   // http://user:pass@host:port (residential proxy). Leave empty for no proxy.
-  YTDLP_PROXY: process.env.YTDLP_PROXY || '',
+  YTDLP_PROXY: process.env.YTDLP_PROXY || 'socks5://127.0.0.1:40000',
+  // ---- WARP (userspace WireGuard via wgcf + wireproxy) ----
+  // No root, no systemd, no D-Bus required. wgcf registers a free
+  // Cloudflare WARP account and generates a WireGuard config; wireproxy
+  // runs a userspace WireGuard client that exposes a SOCKS5 proxy.
+  // Both binaries are auto-downloaded from GitHub releases into DEPS_DIR.
+  WARP_DIR: process.env.WARP_DIR || path.join(__dirname, 'deps', 'warp'),
+  WARP_PROXY_HOST: process.env.WARP_PROXY_HOST || '127.0.0.1',
+  WARP_PROXY_PORT: Number(process.env.WARP_PROXY_PORT) || 40000,
+  WARP_ENABLED: process.env.WARP_ENABLED !== '0',
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -1714,153 +1723,376 @@ async function provisionDeps() {
 let POT_PROCESS = null;
 
 // --------------------------------------------------------------------------
-// Cloudflare WARP management
+// Cloudflare WARP management (userspace WireGuard — no root, no systemd)
 // --------------------------------------------------------------------------
-// WARP gives the server a Cloudflare IP (104.x.x.x) instead of a datacenter
-// IP. YouTube doesn't block Cloudflare IPs, so all 403/bot-check errors
-// disappear when yt-dlp runs through the WARP SOCKS5 proxy.
+// WARP gives the server a Cloudflare IP instead of a datacenter IP. YouTube
+// doesn't block Cloudflare IPs, so all 403/bot-check errors disappear when
+// yt-dlp runs through the WARP SOCKS5 proxy.
 //
-// ensureWarp() checks if WARP is installed and connected. If installed but
-// not connected, it sets proxy mode and connects. If not installed, it
-// logs a warning (the user needs to install cloudflare-warp on the server).
-async function ensureWarp() {
-  if (!CONFIG.YTDLP_PROXY) return; // WARP not configured — skip
+// This implementation uses two userspace binaries that need no root, no
+// systemd, no D-Bus, and no kernel WireGuard:
+//   - wgcf:      registers a free Cloudflare WARP account and generates a
+//                WireGuard config (wgcf.conf)
+//   - wireproxy: userspace WireGuard client that reads the config and exposes
+//                a SOCKS5 proxy on 127.0.0.1:40000
+//
+// Both are auto-downloaded from GitHub releases into CONFIG.WARP_DIR on first
+// startup. Works inside Docker containers (Pterodactyl, etc.).
+//
+// ensureWarp() checks if wireproxy is already running and the tunnel is alive.
+// If not, it downloads the binaries, registers WARP, generates the config,
+// starts wireproxy, and verifies the tunnel with Cloudflare's trace endpoint.
 
-  // Helper: run warp-cli with --accept-tos
-  function warpCli(args, opts = {}) {
-    return spawnSync('warp-cli', ['--accept-tos', ...args], {
-      stdio: opts.stdio || 'pipe',
-      timeout: opts.timeout || 15000,
-    });
+let WARP_PROCESS = null;   // wireproxy child process
+let WARP_STARTED = false;  // wireproxy successfully started + verified this session
+
+function warpDir() {
+  if (!existsSync(CONFIG.WARP_DIR)) mkdirSync(CONFIG.WARP_DIR, { recursive: true });
+  return CONFIG.WARP_DIR;
+}
+
+// Detect the architecture and return { wgcfUrl, wireproxyUrl }.
+function getWarpDownloadUrls() {
+  const arch = process.arch; // 'x64' or 'arm64'
+  const archName = arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : arch;
+  return {
+    wgcf: `https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_${archName}`,
+    wireproxy: `https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_linux_${archName}.tar.gz`,
+  };
+}
+
+// Download wgcf and wireproxy binaries if not already present.
+async function downloadWarpBinaries() {
+  const dir = warpDir();
+  const urls = getWarpDownloadUrls();
+
+  // --- wgcf ---
+  const wgcfPath = path.join(dir, 'wgcf');
+  if (!existsSync(wgcfPath)) {
+    console.log(`[warp] Downloading wgcf...`);
+    await downloadFile(urls.wgcf, wgcfPath);
+    chmodSync(wgcfPath, 0o755);
+    console.log(`[warp] wgcf downloaded (${wgcfPath})`);
+  } else {
+    console.log(`[warp] wgcf already present at ${wgcfPath}`);
   }
 
-  // 1. Check if warp-cli is available (D-Bus + daemon must be running).
-  let warpCheck = warpCli(['status']);
-  if (warpCheck.error || warpCheck.status !== 0) {
-    // warp-cli not found or daemon not running — try to auto-install WARP.
-    console.log('[warp] warp-cli not responding — attempting auto-install...');
-
-    const installSteps = [
-      'curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null',
-      'echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && echo $VERSION_CODENAME) main" > /etc/apt/sources.list.d/cloudflare-client.list',
-      'apt-get update -qq && apt-get install -y -qq cloudflare-warp',
-    ];
-
-    for (const step of installSteps) {
-      console.log(`[warp] Installing: ${step.slice(0, 60)}...`);
-      const r = spawnSync('sudo', ['bash', '-c', step], { stdio: 'pipe', timeout: 60000 });
-      if (r.error) {
-        const r2 = spawnSync('bash', ['-c', step], { stdio: 'pipe', timeout: 60000 });
-        if (r2.error || r2.status !== 0) {
-          console.warn(`[warp] Install step failed: ${(r2.stderr || r2.stdout || '').toString().slice(0, 200)}`);
+  // --- wireproxy ---
+  // Released as a .tar.gz containing the wireproxy binary.
+  const wireproxyTarPath = path.join(dir, 'wireproxy.tar.gz');
+  const wireproxyPath = path.join(dir, 'wireproxy');
+  if (!existsSync(wireproxyPath)) {
+    console.log(`[warp] Downloading wireproxy...`);
+    await downloadFile(urls.wireproxy, wireproxyTarPath);
+    // Extract the binary from the tarball (tar.gz format).
+    const extract = spawnSync('tar', ['-xzf', wireproxyTarPath, '-C', dir], { stdio: 'pipe', timeout: 30000 });
+    if (extract.error || extract.status !== 0) {
+      // Fallback: try extracting with Node.js (no tar binary available)
+      console.log(`[warp] tar not available, extracting with Node.js...`);
+      const zlib = await import('node:zlib');
+      const raw = readFileSync(wireproxyTarPath);
+      const decompressed = zlib.gunzipSync(raw);
+      // Parse tar format manually: 512-byte headers + file data
+      // Find the 'wireproxy' entry
+      let offset = 0;
+      while (offset < decompressed.length) {
+        const name = decompressed.slice(offset, offset + 100).toString('utf-8').replace(/\0/g, '').trim();
+        if (!name) break;
+        const sizeStr = decompressed.slice(offset + 124, offset + 136).toString('utf-8').replace(/\0/g, '').trim();
+        const size = parseInt(sizeStr, 8);
+        const typeFlag = decompressed.slice(offset + 156, offset + 157).toString('utf-8');
+        if (name === 'wireproxy' && (typeFlag === '0' || typeFlag === '\0')) {
+          const fileData = decompressed.slice(offset + 512, offset + 512 + size);
+          writeFileSync(wireproxyPath, fileData);
+          chmodSync(wireproxyPath, 0o755);
+          break;
         }
-      } else if (r.status !== 0) {
-        console.warn(`[warp] Install step failed: ${(r.stderr || r.stdout || '').toString().slice(0, 200)}`);
+        // Skip to next entry (size is padded to 512-byte boundary)
+        offset += 512 + Math.ceil(size / 512) * 512;
       }
     }
-
-    // Re-check after install
-    warpCheck = warpCli(['status']);
-    if (warpCheck.error || warpCheck.status !== 0) {
-      console.warn('[warp] WARP could not be installed automatically.');
-      console.warn('[warp] Manual install: apt install cloudflare-warp');
-      return;
+    if (existsSync(wireproxyPath)) {
+      chmodSync(wireproxyPath, 0o755);
+      console.log(`[warp] wireproxy extracted (${wireproxyPath})`);
+    } else {
+      throw new Error('wireproxy binary not found after extraction');
     }
+    // Clean up tarball
+    try { unlinkSync(wireproxyTarPath); } catch {}
+  } else {
+    console.log(`[warp] wireproxy already present at ${wireproxyPath}`);
   }
 
-  // 2. Start D-Bus + warp-svc if the daemon isn't responding.
-  //    warp-cli communicates with warp-svc via D-Bus system bus.
-  //    Without D-Bus, warp-cli can't control the daemon.
-  //    This sequence works on servers without systemd (panel servers, containers).
+  return { wgcfPath, wireproxyPath };
+}
 
-  // Check if daemon is already running
-  let daemonReady = false;
+// Run wgcf with args.
+function wgcf(args, opts = {}) {
+  return spawnSync(path.join(CONFIG.WARP_DIR, 'wgcf'), args, {
+    stdio: opts.stdio || 'pipe',
+    timeout: opts.timeout || 30000,
+  });
+}
+
+// Check if the WARP SOCKS5 proxy is alive by hitting Cloudflare's trace
+// endpoint through it. Returns true if warp=on.
+async function verifyWarpTunnel(proxyHost, proxyPort) {
+  // Use a small fetch through the SOCKS5 proxy via Node's built-in fetch
+  // (Node 20+ doesn't support SOCKS5 in fetch directly, so we test with
+  // a raw TCP connection to check the SOCKS5 handshake + a simple HTTP
+  // request through it).
   try {
-    const check = warpCli(['status'], { timeout: 5000 });
-    const out = (check.stdout || '').toString() + (check.stderr || '').toString();
-    daemonReady = !check.error && (check.status === 0 || out.includes('Connected') || out.includes('Disconnected'));
-  } catch {}
-
-  if (!daemonReady) {
-    console.log('[warp] warp-svc not responding — starting D-Bus + warp-svc...');
-
-    // Create /dev/net/tun if missing (needed for WireGuard interface)
-    const tunCheck = spawnSync('bash', ['-c', '[ -c /dev/net/tun ] && echo exists || echo missing'], { stdio: 'pipe' });
-    if ((tunCheck.stdout || '').toString().includes('missing')) {
-      console.log('[warp] /dev/net/tun missing — creating...');
-      spawnSync('sudo', ['bash', '-c', 'mkdir -p /dev/net && mknod /dev/net/tun c 10 200 && chmod 600 /dev/net/tun'], { stdio: 'ignore' });
-    }
-
-    // Start D-Bus system bus
-    console.log('[warp] Starting D-Bus system bus...');
-    spawnSync('sudo', ['bash', '-c', 'rm -f /run/dbus/pid /var/run/dbus/pid 2>/dev/null; mkdir -p /var/run/dbus; dbus-daemon --system --fork'], { stdio: 'ignore' });
-
-    // Start warp-svc daemon
-    console.log('[warp] Starting warp-svc daemon...');
-    spawnSync('sudo', ['bash', '-c', 'mkdir -p /var/log/cloudflare-warp'], { stdio: 'ignore' });
-    const daemonProc = spawn('sudo', ['bash', '-c', 'nohup warp-svc > /var/log/cloudflare-warp/daemon.log 2>&1 &'], {
-      stdio: 'ignore',
-      detached: true,
+    // First check: can we reach the proxy port?
+    const net = await import('node:net');
+    const testSocket = net.createConnection({ host: proxyHost, port: proxyPort, timeout: 5000 });
+    await new Promise((resolve, reject) => {
+      testSocket.on('connect', resolve);
+      testSocket.on('error', reject);
+      testSocket.on('timeout', () => { testSocket.destroy(); reject(new Error('timeout')); });
     });
-    daemonProc.unref();
+    testSocket.destroy();
 
-    // Wait for warp-svc IPC to be ready (~5-10s)
-    console.log('[warp] Waiting for warp-svc IPC...');
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
-      const check = warpCli(['status'], { timeout: 3000 });
-      const out = (check.stdout || '').toString() + (check.stderr || '').toString();
-      if (!check.error && (check.status === 0 || out.includes('Connected') || out.includes('Disconnected'))) {
-        daemonReady = true;
-        console.log(`[warp] warp-svc IPC ready after ${i + 1}s`);
-        break;
-      }
+    // Second check: send a SOCKS5 handshake + HTTP GET through it.
+    // We need to implement a minimal SOCKS5 client to verify the tunnel.
+    const target = '1.1.1.1';
+    const targetPort = 80;
+
+    const sock = net.createConnection({ host: proxyHost, port: proxyPort, timeout: 10000 });
+
+    // SOCKS5 handshake: greeting — version 5, 1 method, no-auth (0x00)
+    sock.write(Buffer.from([0x05, 0x01, 0x00]));
+
+    // Server should reply with [0x05, 0x00] (greeting accepted, no auth)
+    const helloResp = await new Promise((resolve, reject) => {
+      sock.once('data', resolve);
+      sock.once('error', reject);
+      sock.once('timeout', () => { sock.destroy(); reject(new Error('timeout')); });
+    });
+
+    if (helloResp.length < 2 || helloResp[0] !== 0x05 || helloResp[1] !== 0x00) {
+      sock.destroy();
+      return false;
     }
-    if (!daemonReady) {
-      console.warn('[warp] warp-svc did not become ready. Check /var/log/cloudflare-warp/daemon.log');
-      return;
+
+    // Send CONNECT request: SOCKS5, CONNECT, 0.0.0.0, 1.1.1.1:80
+    const connectReq = Buffer.alloc(10);
+    connectReq[0] = 0x05;     // version
+    connectReq[1] = 0x01;     // CONNECT
+    connectReq[2] = 0x00;     // reserved
+    connectReq[3] = 0x01;     // ATYP = IPv4
+    connectReq.writeUInt32BE(0x01010101, 4); // 1.1.1.1
+    connectReq.writeUInt16BE(80, 8);         // port 80
+    sock.write(connectReq);
+
+    const connectResp = await new Promise((resolve, reject) => {
+      sock.once('data', resolve);
+      sock.once('error', reject);
+      sock.once('timeout', () => { sock.destroy(); reject(new Error('timeout')); });
+    });
+
+    if (connectResp.length >= 2 && connectResp[0] === 0x05 && connectResp[1] === 0x00) {
+      // Success! Now send HTTP GET to check warp=on
+      const httpReq = `GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n`;
+      sock.write(httpReq);
+      const traceData = await new Promise((resolve, reject) => {
+        sock.once('data', resolve);
+        sock.once('end', resolve);
+        sock.once('error', reject);
+        sock.once('timeout', () => { sock.destroy(); reject(new Error('timeout')); });
+      });
+      const traceText = traceData.toString();
+      sock.destroy();
+      return traceText.includes('warp=on');
+    }
+    sock.destroy();
+    return false;
+  } catch (e) {
+    console.warn(`[warp] Tunnel verification failed: ${e.message}`);
+    return false;
+  }
+}
+
+// Start wireproxy with the generated config.
+function startWireproxy(wireproxyPath) {
+  const dir = warpDir();
+  const configPath = path.join(dir, 'wgcf.conf');
+
+  // Ensure config exists
+  if (!existsSync(configPath)) {
+    console.warn(`[warp] wgcf.conf not found — generating...`);
+    const gen = wgcf(['generate'], { timeout: 30000 });
+    const genOut = (gen.stdout || '').toString() + (gen.stderr || '').toString();
+    if (gen.status !== 0) {
+      console.warn(`[warp] wgcf generate failed: ${genOut.slice(0, 200)}`);
+      return false;
     }
   }
 
-  // 3. Check connection status.
-  const statusRes = warpCli(['status']);
-  const statusOut = (statusRes.stdout || '').toString() + (statusRes.stderr || '').toString();
-  if (statusOut.includes('Connected')) {
-    console.log(`[warp] WARP connected — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
+  // Add SOCKS5 section to the config if not present
+  const configContent = readFileSync(configPath, 'utf-8');
+  if (!configContent.includes('[Socks5]')) {
+    const newConfig = configContent + `\n[Socks5]\nBindAddress = ${CONFIG.WARP_PROXY_HOST}:${CONFIG.WARP_PROXY_PORT}\n`;
+    writeFileSync(configPath, newConfig);
+    console.log(`[warp] Added [Socks5] section to wireproxy config`);
+  }
+
+  // Kill existing wireproxy if running
+  if (WARP_PROCESS) {
+    try { WARP_PROCESS.kill('SIGKILL'); } catch {}
+    WARP_PROCESS = null;
+  }
+
+  console.log(`[warp] Starting wireproxy on ${CONFIG.WARP_PROXY_HOST}:${CONFIG.WARP_PROXY_PORT}...`);
+  WARP_PROCESS = spawn(wireproxyPath, ['-c', configPath], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  WARP_PROCESS.on('error', (e) => {
+    console.warn(`[warp] wireproxy spawn failed: ${e.message}`);
+    WARP_PROCESS = null;
+    WARP_STARTED = false;
+  });
+
+  WARP_PROCESS.stdout.on('data', (d) => process.stdout.write(`[wireproxy] ${d}`));
+  WARP_PROCESS.stderr.on('data', (d) => process.stderr.write(`[wireproxy] ${d}`));
+
+  WARP_PROCESS.on('exit', (code, signal) => {
+    console.warn(`[warp] wireproxy exited (code=${code}, signal=${signal})`);
+    WARP_PROCESS = null;
+    WARP_STARTED = false;
+    // Auto-restart after 5 seconds
+    setTimeout(() => {
+      if (!WARP_PROCESS && CONFIG.WARP_ENABLED) {
+        console.log('[warp] wireproxy exited — restarting in 5s...');
+        setTimeout(() => {
+          if (existsSync(wireproxyPath)) {
+            try {
+              WARP_PROCESS = spawn(wireproxyPath, ['-c', configPath], {
+                stdio: ['ignore', 'pipe', 'pipe'],
+              });
+              WARP_PROCESS.stdout.on('data', (d) => process.stdout.write(`[wireproxy] ${d}`));
+              WARP_PROCESS.stderr.on('data', (d) => process.stderr.write(`[wireproxy] ${d}`));
+              WARP_PROCESS.on('exit', (code, signal) => {
+                console.warn(`[warp] wireproxy exited again (code=${code}, signal=${signal})`);
+                WARP_PROCESS = null;
+                WARP_STARTED = false;
+              });
+            } catch (e) {
+              console.warn(`[warp] wireproxy restart failed: ${e.message}`);
+            }
+          }
+        }, 3000);
+      }
+    }, 2000);
+  });
+
+  return true;
+}
+
+// Main WARP setup function. Called once on startup.
+async function ensureWarp() {
+  if (!CONFIG.WARP_ENABLED) {
+    console.log('[warp] WARP disabled (WARP_ENABLED=0) — skipping');
     return;
   }
 
-  // 4. Not connected — register, set proxy mode, connect.
-  console.log('[warp] WARP installed but not connected — configuring...');
-
-  // Register (ignore if already registered)
-  const reg = warpCli(['registration', 'new'], { timeout: 15000 });
-  const regOut = (reg.stdout || '').toString() + (reg.stderr || '').toString();
-  if (reg.status === 0 || regOut.includes('Success') || regOut.includes('already')) {
-    console.log('[warp] WARP registered');
-  } else {
-    console.log(`[warp] Registration: ${regOut.slice(0, 100) || 'may already be registered'}`);
+  // If already started and verified this session, skip.
+  if (WARP_STARTED) {
+    console.log('[warp] WARP proxy already running and verified');
+    return;
   }
 
-  // Set proxy mode (register must happen before this)
-  const mode = warpCli(['mode', 'proxy'], { timeout: 10000 });
-  if (mode.status === 0 || (mode.stdout || '').toString().includes('Success')) {
-    console.log('[warp] Proxy mode enabled');
-  } else {
-    console.warn(`[warp] Proxy mode: ${(mode.stdout || mode.stderr || '').toString().slice(0, 100)}`);
+  // Check if wireproxy is already running on our port.
+  const alreadyRunning = await verifyWarpTunnel(CONFIG.WARP_PROXY_HOST, CONFIG.WARP_PROXY_PORT);
+  if (alreadyRunning) {
+    console.log(`[warp] WARP tunnel already alive on ${CONFIG.WARP_PROXY_HOST}:${CONFIG.WARP_PROXY_PORT}`);
+    WARP_STARTED = true;
+    return;
   }
 
-  // Set proxy port
-  warpCli(['proxy', 'port', '40000'], { timeout: 10000 });
-
-  // Connect
-  const conn = warpCli(['connect'], { timeout: 20000 });
-  const connOut = (conn.stdout || '').toString() + (conn.stderr || '').toString();
-  if (conn.status === 0 || connOut.includes('Connected') || connOut.includes('Success')) {
-    console.log(`[warp] WARP connected — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
-  } else {
-    console.warn(`[warp] WARP connect failed: ${connOut.slice(0, 200)}`);
+  // 1. Download wgcf + wireproxy binaries.
+  console.log('[warp] Setting up WARP proxy...');
+  let binaries;
+  try {
+    binaries = await downloadWarpBinaries();
+  } catch (e) {
+    console.warn(`[warp] Failed to download WARP binaries: ${e.message}`);
+    console.warn('[warp] Trailer downloads will use direct connection (may be blocked).');
+    return;
   }
+
+  // 2. Register WARP account (if not already registered).
+  const dir = warpDir();
+  const wgcfPath = path.join(dir, 'wgcf');
+
+  // Check if registration already exists
+  const regCheck = wgcf(['register', '--accept-tos'], { timeout: 30000 });
+  const regOut = (regCheck.stdout || '').toString() + (regCheck.stderr || '').toString();
+  if (regCheck.status === 0 || regOut.includes('Success') || regOut.includes('already')) {
+    console.log('[warp] WARP account registered (or already registered)');
+  } else {
+    console.log(`[warp] Registration result: ${regOut.slice(0, 150) || 'unknown'}`);
+  }
+
+  // 3. Generate WireGuard config.
+  const gen = wgcf(['generate'], { timeout: 30000 });
+  const genOut = (gen.stdout || '').toString() + (gen.stderr || '').toString();
+  if (gen.status !== 0) {
+    console.warn(`[warp] wgcf generate failed: ${genOut.slice(0, 200)}`);
+    console.warn('[warp] Attempting direct generate from existing config...');
+  }
+
+  // 4. Start wireproxy.
+  if (!startWireproxy(binaries.wireproxyPath)) {
+    console.warn('[warp] wireproxy failed to start');
+    return;
+  }
+
+  // 5. Wait for tunnel to establish (WireGuard handshake + SOCKS5).
+  console.log('[warp] Waiting for WireGuard tunnel to establish...');
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const ok = await verifyWarpTunnel(CONFIG.WARP_PROXY_HOST, CONFIG.WARP_PROXY_PORT);
+    if (ok) {
+      console.log(`[warp] WARP tunnel verified — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
+      WARP_STARTED = true;
+      return;
+    }
+    if (i % 5 === 0 && i > 0) {
+      console.log(`[warp] Still waiting for tunnel... (${i}s)`);
+    }
+  }
+
+  // 6. Tunnel didn't establish — try rotating WARP identity (new registration).
+  console.warn('[warp] Tunnel did not establish — rotating WARP identity...');
+  try {
+    // Delete old registration and re-register
+    const rm = spawnSync(wgcfPath, ['register', 'delete'], { stdio: 'pipe', timeout: 15000 });
+    const reReg = spawnSync(wgcfPath, ['register', '--accept-tos'], { stdio: 'pipe', timeout: 30000 });
+    const reGen = spawnSync(wgcfPath, ['generate'], { stdio: 'pipe', timeout: 30000 });
+    console.log(`[warp] Re-registered WARP (delete=${rm.status}, register=${reReg.status}, generate=${reGen.status})`);
+
+    // Restart wireproxy with new config
+    if (!startWireproxy(binaries.wireproxyPath)) {
+      console.warn('[warp] wireproxy restart failed after rotation');
+      return;
+    }
+
+    // Wait again
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const ok = await verifyWarpTunnel(CONFIG.WARP_PROXY_HOST, CONFIG.WARP_PROXY_PORT);
+      if (ok) {
+        console.log(`[warp] WARP tunnel verified after rotation — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
+        WARP_STARTED = true;
+        return;
+      }
+    }
+  } catch (e) {
+    console.warn(`[warp] WARP rotation failed: ${e.message}`);
+  }
+
+  console.warn('[warp] WARP tunnel could not be established. Trailer downloads may fail.');
 }
 
 // --------------------------------------------------------------------------
@@ -1880,12 +2112,13 @@ if (CONFIG.AUTO_PROVISION) {
   }).catch((e) => {
     console.warn(`[provision] provisioning error: ${e.message} — trailers will 502.`);
   });
-
-  // Ensure WARP is connected (if configured) — gives yt-dlp a Cloudflare IP.
-  ensureWarp().catch((e) => console.warn(`[warp] error: ${e.message}`));
 } else {
   console.log('[info] AUTO_PROVISION disabled — trailers require manual yt-dlp + bgutil install.');
 }
+
+// Ensure WARP proxy is running (independent of yt-dlp provisioning).
+// Gives yt-dlp a Cloudflare IP so YouTube doesn't block datacenter IPs.
+ensureWarp().catch((e) => console.warn(`[warp] error: ${e.message}`));
 
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   console.log(`subtitles-api listening on ${CONFIG.HOST}:${CONFIG.PORT}`);
