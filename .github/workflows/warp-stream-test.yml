@@ -41,27 +41,24 @@ jobs:
           set +e
           {
             echo "=== WARP daemon startup ==="
-            # Find the WARP daemon binary
-            DAEMON_BIN=$(ls /usr/bin/cloudflare-warp /usr/sbin/cloudflare-warp 2>/dev/null | head -1)
+            # The WARP daemon binary is /bin/warp-svc (not cloudflare-warp)
+            DAEMON_BIN="/bin/warp-svc"
             echo "daemon binary: $DAEMON_BIN"
-            if [ -z "$DAEMON_BIN" ]; then
+            if [ ! -f "$DAEMON_BIN" ]; then
               echo "WARP_DAEMON_BINARY_NOT_FOUND"
-              dpkg -L cloudflare-warp 2>/dev/null | head -20
+              dpkg -L cloudflare-warp 2>/dev/null | grep -E '(svc|daemon|warp)' | head -10
             fi
-            # Start the daemon
+            # Start the daemon (needs sudo, runs as root service)
             sudo mkdir -p /var/log/cloudflare-warp
             sudo nohup "$DAEMON_BIN" > /var/log/cloudflare-warp/daemon.log 2>&1 &
             sleep 3
-            if ! pgrep -f cloudflare-warp > /dev/null; then
+            if ! pgrep -f warp-svc > /dev/null; then
               echo "WARP_DAEMON_NOT_RUNNING"
               echo "=== daemon.log ==="
               sudo cat /var/log/cloudflare-warp/daemon.log 2>/dev/null
             else
               echo "WARP_DAEMON_RUNNING"
             fi
-            echo "=== accept TOS ==="
-            sudo warp-cli --accept-tos accept-tos 2>&1
-            echo "exit: $?"
             echo "=== warp-cli mode proxy ==="
             sudo warp-cli --accept-tos mode proxy 2>&1
             echo "exit: $?"
