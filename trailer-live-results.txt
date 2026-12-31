@@ -16,29 +16,65 @@ POT_PROVIDER_URL=(empty)
   ✓ has audio codecs
 
 --- server stderr ---
+[dl] downloading dfeUzm6KF4g via android_vr...
+[dl] dfeUzm6KF4g via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading dfeUzm6KF4g via default...
+[dl] dfeUzm6KF4g via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading tiWCNtGDGEY via android_vr...
+[dl] tiWCNtGDGEY via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading tiWCNtGDGEY via default...
+[dl] tiWCNtGDGEY via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading BdJKm16Co6M via android_vr...
+[dl] BdJKm16Co6M via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading BdJKm16Co6M via default...
+[dl] BdJKm16Co6M via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading 5KIPwyro8P4 via android_vr...
+[dl] 5KIPwyro8P4 via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading 5KIPwyro8P4 via default...
+[dl] 5KIPwyro8P4 via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for tiWCNtGDGEY: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for BdJKm16Co6M: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: extracted 5 format(s) (2674ms, code 0)
+[ytdl] android_vr: extracted 5 format(s) (3018ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
-[probe] cached 0B for https://rr1---sn-ojq4f5-51.googlevideo.com/videoplayback?expire=1798765267&ei=c6...
+[probe] cached 0B for https://rr5---sn-ojn4v5-5p.googlevideo.com/videoplayback?expire=1798765772&ei=bK...
 
