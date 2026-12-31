@@ -600,11 +600,11 @@ async function ytdlDownload(key) {
     '--sleep-requests', '1',
     '--retries', '3',
     '--fragment-retries', '3',
-    // Use --format best: let yt-dlp pick whatever format is available.
-    // Specific format IDs (18/22) aren't available for all clients, and
-    // adaptive VIP formats (fvip) 403 on datacenter IPs. --format best
-    // lets yt-dlp try all available formats and pick one that works.
-    '-f', 'bestvideo+bestaudio/best',
+    // Use --format best (progressive): a single file with both video and
+    // audio. bestvideo+bestaudio requires adaptive streams that need PO
+    // tokens at the segment level (403 on android_vr since 2026.08).
+    // Progressive formats work with the default client + bgutil POT sidecar.
+    '-f', 'best',
     '-o', outPath,
   ];
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
@@ -615,11 +615,15 @@ async function ytdlDownload(key) {
   if (CONFIG.YTDLP_PROXY) {
     args.push('--proxy', CONFIG.YTDLP_PROXY);
   }
+  if (CONFIG.POT_PROVIDER_URL) {
+    args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
+  }
   args.push(url);
-  // Try multiple clients. ios historically gives non-VIP format URLs.
-  // android_vr extracts but VIP segments 403. tv_downgraded may give
-  // different URLs. default may work for some videos.
-  const clients = ['ios', 'tv_downgraded', 'android_vr', 'default'];
+  // Client ladder for download. android_vr is excluded — it now requires
+  // GVS PO tokens for downloads (403 since yt-dlp 2026.08). ios and
+  // tv_downgraded may not have progressive formats. default + bgutil POT
+  // sidecar is the reliable path.
+  const clients = ['default', 'ios', 'tv_downgraded'];
   let lastErr = '';
   for (const client of clients) {
     if (client !== 'default') {
