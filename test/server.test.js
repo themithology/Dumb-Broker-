@@ -488,7 +488,7 @@ test('GET /p/:id serves a "just play" HTML player page', async (t) => {
   const html = await r.text();
   assert.match(html, /video id="v"/, 'has a raw video element');
   assert.match(html, /dQw4w9WgXcQ/, 'references the YouTube key in the video src');
-  assert.match(html, /src="\/y\//, 'video src points at /y/:key stream');
+  assert.match(html, /src="\/stream\//, 'video src points at /stream/:key');
   assert.match(html, /\/state\?key=/, 'polls mute state');
 });
 

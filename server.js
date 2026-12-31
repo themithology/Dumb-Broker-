@@ -1148,7 +1148,7 @@ function playerHtml(key) {
 video{max-width:100vw;max-height:100vh;width:auto;height:auto;background:#000}</style></head>
 <body>
 <video id="v" controls autoplay muted playsinline preload="auto"
-  src="/y/${key}"></video>
+  src="/stream/${key}"></video>
 <script>
   var KEY = ${JSON.stringify(key)};
   var video = document.getElementById('v');

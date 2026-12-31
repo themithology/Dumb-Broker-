@@ -2,7 +2,7 @@
 // Starts the real server, then walks the chain a browser would walk:
 //   1. Check WARP status
 //   2. Verify player HTML structure (raw <video> tag)
-//   3. Verify /y/:key chain (requires real yt-dlp + WARP — deploy server)
+//   3. Verify /stream/:key chain (requires real yt-dlp + WARP — deploy server)
 //   4. Verify WARP proxy wiring in code
 //   5. Summary
 // Writes a full report to /p-diagnostic-results.txt.
@@ -112,9 +112,9 @@ try {
   if (pRes.status === 200) {
     log('  ✓ player HTML loads');
     log(`  has <video> element: ${pBody.includes('<video')}`);
-    log(`  has video src /y/: ${pBody.includes('src="/y/')}`);
+    log(`  has video src /stream/: ${pBody.includes('src="/stream/')}`);
     log(`  has /state polling: ${pBody.includes('/state?key=')}`);
-    if (pBody.includes('<video') && pBody.includes('src="/y/')) {
+    if (pBody.includes('<video') && pBody.includes('src="/stream/')) {
       log('  ✓ Player HTML uses raw <video> tag — correct');
     } else {
       fail('Player HTML missing <video> element');
@@ -125,11 +125,11 @@ try {
     // The tests already verify playerHtml() output. Check the source.
     const fs = await import('node:fs');
     const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-    const hasVideoTag = src.includes('<video id="v"') && src.includes('src="/y/');
+    const hasVideoTag = src.includes('<video id="v"') && src.includes('src="/stream/');
     const hasStatePoll = src.includes('/state?key=');
     const hasMuteControl = src.includes('video.muted = d.muted');
     if (hasVideoTag) {
-      log('  ✓ playerHtml() generates raw <video> tag with /y/:key src');
+      log('  ✓ playerHtml() generates raw <video> tag with /stream/:key src');
     } else {
       fail('playerHtml() does not generate raw <video> tag');
     }
@@ -145,41 +145,35 @@ try {
     }
   }
 
-  // 3. /y/:key — DASH MPD manifest
-  log(`\n--- Step 3: GET /y/${TEST_KEY} (DASH MPD manifest) ---`);
-  const yRes = await fetch(`http://127.0.0.1:${srv.port}/y/${TEST_KEY}`);
+  // 3. /stream/:key — full MP4 download via yt-dlp (through WARP)
+  log(`\n--- Step 3: GET /stream/${TEST_KEY} (MP4 via yt-dlp through WARP) ---`);
+  const yRes = await fetch(`http://127.0.0.1:${srv.port}/stream/${TEST_KEY}`);
   const yBody = await yRes.text();
   log(`  status: ${yRes.status}`);
   log(`  content-type: ${yRes.headers.get('content-type')}`);
   if (yRes.status === 200) {
-    log('  ✓ MPD manifest loads');
-    // MPD uses /y?u=<encoded_url> proxy URLs for segments (not /seg/)
-    const segMatch = yBody.match(/\/y\?u=[^"'<>\s]+/);
-    if (segMatch) {
-      const segPath = segMatch[0];
-      log(`  first segment proxy URL: ${segPath.slice(0, 100)}...`);
-      // Request with Range header to test segment streaming
-      const segRes = await fetch(`http://127.0.0.1:${srv.port}${segPath}`, {
-        headers: { 'Range': 'bytes=0-4095' },
-      });
-      const segBuf = Buffer.from(await segRes.arrayBuffer());
-      log(`  segment status: ${segRes.status}, bytes: ${segBuf.length}`);
-      log(`  content-type: ${segRes.headers.get('content-type')}`);
-      if ((segRes.status === 206 || segRes.status === 200) && segBuf.length > 0) {
-        log('  ✓ Video segment returns data — LIVE STREAMING VERIFIED!');
-      } else {
-        fail(`segment returned status ${segRes.status}, ${segBuf.length} bytes`);
-      }
+    log('  ✓ MP4 stream serves successfully');
+    log(`  content-length: ${yRes.headers.get('content-length') || '(chunked)'}`);
+    log(`  accept-ranges: ${yRes.headers.get('accept-ranges')}`);
+    // Test range request
+    const rRes = await fetch(`http://127.0.0.1:${srv.port}/stream/${TEST_KEY}`, {
+      headers: { 'Range': 'bytes=0-4095' },
+    });
+    const rBuf = Buffer.from(await rRes.arrayBuffer());
+    log(`  range request: status=${rRes.status}, bytes=${rBuf.length}`);
+    log(`  content-range: ${rRes.headers.get('content-range')}`);
+    if ((rRes.status === 206 || rRes.status === 200) && rBuf.length > 0) {
+      log('  ✓ Range request returns data — LIVE STREAMING VERIFIED!');
     } else {
-      log('  No /y?u= proxy URL found in MPD');
+      fail(`range request returned status ${rRes.status}, ${rBuf.length} bytes`);
     }
   } else {
     // Check if WARP is actually connected (GitHub Actions runner with WARP)
     const warpStatusCheck = spawnSync('warp-cli', ['--accept-tos', 'status'], { stdio: 'pipe', timeout: 5000 });
     const warpStatusOut = (warpStatusCheck.stdout || '').toString();
     if (warpStatusOut.includes('Connected')) {
-      // WARP is connected but /y/ still failed — real problem
-      fail(`/y/${TEST_KEY} returned ${yRes.status} despite WARP connected`);
+      // WARP is connected but /stream/ still failed — real problem
+      fail(`/stream/${TEST_KEY} returned ${yRes.status} despite WARP connected`);
       log(`  body: ${yBody.slice(0, 500)}`);
     } else {
       // No WARP — sandbox limitation
@@ -243,7 +237,7 @@ try {
   log('    2. warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect');
   log('    3. YTDLP_PROXY=socks5://127.0.0.1:40000 (set in deployment env)');
   log('    4. yt-dlp downloads trailer MP4 through Cloudflare IP (not blocked)');
-  log('    5. /y/:key serves DASH manifest with range-requestable segments');
+  log('    5. /stream/:key serves downloaded MP4 with range support');
   log('    6. /p/:id player loads <video> that plays raw MP4 — no quality controls');
 
 } catch (e) {
