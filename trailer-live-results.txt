@@ -1,5 +1,8 @@
 1 check(s) failed
 
+--- config ---
+POT_PROVIDER_URL=http://127.0.0.1:4416
+
 --- checks ---
   ✓ /t/550 returns 200
   ✓ returns a YouTube key
