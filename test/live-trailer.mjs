@@ -67,15 +67,15 @@ try {
   const testKey = 'dQw4w9WgXcQ';
   console.log(`Test: GET /y/${testKey} (DASH manifest via yt-dlp)`);
   const yRes = await fetch(`http://127.0.0.1:${srv.port}/y/${testKey}`);
-  check('/y/:key returns 200', yRes.status === 200, `(got ${yRes.status}: ${(await yRes.text()).slice(0, 200)})`);
+  const yBody = await yRes.text();
+  check('/y/:key returns 200', yRes.status === 200, `(got ${yRes.status}: ${yBody.slice(0, 200)})`);
   if (yRes.status === 200) {
-    const mpd = await yRes.text();
-    check('manifest is MPD', mpd.includes('<MPD'));
-    check('has representations', mpd.includes('<Representation'));
-    check('has proxied URLs', mpd.includes('/y?u='));
-    check('has video codecs', /avc1|vp9|av01/.test(mpd));
-    check('has audio codecs', /mp4a|opus/.test(mpd));
-    console.log(`  manifest size: ${mpd.length} bytes`);
+    check('manifest is MPD', yBody.includes('<MPD'));
+    check('has representations', yBody.includes('<Representation'));
+    check('has proxied URLs', yBody.includes('/y?u='));
+    check('has video codecs', /avc1|vp9|av01/.test(yBody));
+    check('has audio codecs', /mp4a|opus/.test(yBody));
+    console.log(`  manifest size: ${yBody.length} bytes`);
   }
 } catch (e) {
   console.error('Test error:', e.message);
