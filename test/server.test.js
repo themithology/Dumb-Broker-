@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { writeFileSync, chmodSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -86,28 +87,22 @@ function startMockTmdb() {
   });
 }
 
-// A fake InnerTube (YouTube) endpoint returning adaptive formats with direct
-// (non-deciphered) URLs pointing at a mock googlevideo segment host.
-function startMockInnertube(segHost, segPort) {
-  const server = http.createServer((req, res) => {
-    if (req.url.includes('/youtubei/v1/player')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({
-        playabilityStatus: { status: 'OK' },
-        streamingData: {
-          adaptiveFormats: [
-            { itag: 137, url: `http://${segHost}:${segPort}/video-1080.mp4`, mimeType: 'video/mp4; codecs="avc1.640028"', bitrate: 8000000, width: 1920, height: 1080, codecs: 'avc1.640028' },
-            { itag: 136, url: `http://${segHost}:${segPort}/video-720.mp4`, mimeType: 'video/mp4; codecs="avc1.4d401f"', bitrate: 4000000, width: 1280, height: 720, codecs: 'avc1.4d401f' },
-            { itag: 140, url: `http://${segHost}:${segPort}/audio-140.mp4`, mimeType: 'audio/mp4; codecs="mp4a.40.2"', bitrate: 128000, codecs: 'mp4a.40.2' },
-          ],
-        },
-      }));
-    }
-    res.writeHead(404).end();
-  });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
-  });
+// A fake yt-dlp executable: outputs JSON with adaptive formats pointing at a
+// mock googlevideo segment host. The server spawns this as `yt-dlp -J ...`.
+async function writeFakeYtDlp(segPort) {
+  const file = path.join(ROOT, 'test', 'fake-yt-dlp.sh');
+  const script = `#!/bin/sh
+cat <<EOF
+{"formats":[
+{"itag":"137","url":"http://127.0.0.1:${segPort}/video-1080.mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"vbr":8000000,"ext":"mp4"},
+{"itag":"136","url":"http://127.0.0.1:${segPort}/video-720.mp4","vcodec":"avc1.4d401f","acodec":"none","width":1280,"height":720,"vbr":4000000,"ext":"mp4"},
+{"itag":"140","url":"http://127.0.0.1:${segPort}/audio-140.mp4","vcodec":"none","acodec":"mp4a.40.2","abr":128000,"ext":"m4a"}
+]}
+EOF
+`;
+  writeFileSync(file, script);
+  chmodSync(file, 0o755);
+  return file;
 }
 
 // A mock googlevideo host serving fake fMP4 bytes (with a 'moof' box so the
@@ -398,15 +393,16 @@ test('GET /p/:id serves a "just play" HTML player page', async (t) => {
 
 test('GET /y/:key returns a DASH MPD manifest with proxied URLs', async (t) => {
   const seg = await startMockSegment();
-  const yt = await startMockInnertube('127.0.0.1', seg.port);
+  const ytDlpPath = await writeFakeYtDlp(seg.port);
   const env = {
     PORT: '4112',
     TMDB_API_KEY: 'test',
-    YT_API_BASE: `http://127.0.0.1:${yt.port}`,
+    YTDLP_PATH: ytDlpPath,
+    POT_PROVIDER_URL: '',
     UPSTREAM_BASE: 'http://127.0.0.1:1',
   };
   const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); seg.server.close(); yt.server.close(); });
+  t.after(() => { srv.proc.kill(); seg.server.close(); });
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/y/dQw4w9WgXcQ`);
   assert.equal(r.status, 200);
@@ -415,9 +411,9 @@ test('GET /y/:key returns a DASH MPD manifest with proxied URLs', async (t) => {
   assert.match(mpd, /AdaptationSet/, 'has adaptation sets');
   assert.match(mpd, /Representation/, 'has representations');
   assert.match(mpd, /\/y\?u=/, 'segment URLs rewritten through proxy');
-  // video and audio both present
-  assert.match(mpd, /video\/mp4/, 'video adaptation set');
-  assert.match(mpd, /audio\/mp4/, 'audio adaptation set');
+  // video and audio both present (using yt-dlp's vcodec/acodec)
+  assert.match(mpd, /avc1/, 'video codecs present');
+  assert.match(mpd, /mp4a/, 'audio codecs present');
 });
 
 test('POST /mute + POST /unmute + GET /state control mute via host site', async (t) => {

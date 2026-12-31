@@ -18,6 +18,7 @@
  */
 
 import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
 import { URL } from 'node:url';
 
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
@@ -47,6 +48,14 @@ const CONFIG = {
   TMDB_CACHE_TTL: Number(process.env.TMDB_CACHE_TTL) || 86400, // seconds
   UPSTREAM_TIMEOUT: Number(process.env.UPSTREAM_TIMEOUT) || 20000,
   SUBS_PER_LANG: Number(process.env.SUBS_PER_LANG) || 5, // top N subtitles kept per language
+  // ---- Trailers (yt-dlp backend) ----
+  // Path to the yt-dlp executable. Must be installed on the server.
+  YTDLP_PATH: process.env.YTDLP_PATH || 'yt-dlp',
+  // URL of the bgutil PO-token sidecar (solves YouTube's attestation wall).
+  // Default matches the bgutil-ytdlp-pot-provider default port.
+  POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
+  // yt-dlp extraction timeout (ms)
+  YTDLP_TIMEOUT: Number(process.env.YTDLP_TIMEOUT) || 30000,
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -339,64 +348,51 @@ function pickBest(trailers) {
 }
 
 // --------------------------------------------------------------------------
-// 1c. YouTube InnerTube -> adaptive DASH stream (trailers "just play")
+// 1c. yt-dlp -> adaptive DASH stream (trailers "just play")
 // --------------------------------------------------------------------------
-// YouTube's InnerTube API powers its own clients. The ANDROID client needs no
-// API key and returns direct (non-deciphered) adaptive stream URLs. We turn
-// those into a DASH MPD manifest and proxy every segment through the server,
-// so the browser plays true adaptive bitrate with NO quality control.
-const YT_API_BASE = (process.env.YT_API_BASE || 'https://www.youtube.com').replace(/\/+$/, '');
-const YT_API = `${YT_API_BASE}/youtubei/v1/player?prettyPrint=false`;
-const YT_UA = 'com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip';
+// YouTube now requires a Proof-of-Origin (PO) token for every InnerTube client
+// to return playable streams, so raw InnerTube calls fail (400/403/UNPLAYABLE).
+// We delegate extraction to yt-dlp, which handles PO tokens via the bgutil
+// sidecar and returns deciphered, directly-playable adaptive format URLs. We
+// turn those into a DASH MPD manifest and proxy every segment through the
+// server, so the browser plays true adaptive bitrate with NO quality control.
 const YT_HOST_RE = /(^|\.)((googlevideo|youtube|ytimg|googleusercontent)\.[a-z]+)$/;
-const YT_CACHE = makeCache(60 * 60 * 1000); // player responses, 1h (URLs expire)
+const YT_CACHE = makeCache(60 * 60 * 1000); // yt-dlp responses, 1h (URLs expire)
 
-async function innertubePlayer(videoId) {
-  const cacheKey = `yt:${videoId}`;
+// Run yt-dlp to extract the adaptive format URLs for a YouTube video key.
+// yt-dlp needs the bgutil PO-token sidecar for YouTube's attestation wall.
+async function ytdlExtract(key) {
+  const cacheKey = `ytdl:${key}`;
   const cached = YT_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const body = {
-    context: {
-      client: {
-        clientName: 'ANDROID',
-        clientVersion: '19.09.37',
-        androidSdkVersion: 30,
-        hl: 'en',
-        gl: 'US',
-      },
-    },
-    videoId,
-    contentCheckOk: true,
-    racyCheckOk: true,
-  };
+  const url = `https://www.youtube.com/watch?v=${key}`;
+  const args = ['-J', '--no-playlist', '--no-warnings', '--no-cache', '--no-part'];
+  if (CONFIG.POT_PROVIDER_URL) {
+    args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
+  }
+  args.push(url);
 
   let out;
   try {
-    const res = await fetch(YT_API, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': YT_UA,
-        Origin: 'https://www.youtube.com',
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10000),
+    const stdout = await new Promise((resolve, reject) => {
+      const proc = spawn(CONFIG.YTDLP_PATH, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let s = '', e = '';
+      proc.stdout.on('data', (d) => { s += d; });
+      proc.stderr.on('data', (d) => { e += d; });
+      proc.on('error', reject);
+      const timer = setTimeout(() => { proc.kill(); reject(new Error('yt-dlp timeout')); }, CONFIG.YTDLP_TIMEOUT);
+      proc.on('close', (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve(s);
+        else reject(new Error(`yt-dlp exited ${code}: ${e.slice(0, 600)}`));
+      });
     });
-    if (!res.ok) {
-      out = { error: `InnerTube HTTP ${res.status}`, formats: [] };
-    } else {
-      const data = await res.json();
-      const ps = data.playabilityStatus || {};
-      if (ps.status && ps.status !== 'OK') {
-        out = { error: ps.reason || `playability: ${ps.status}`, formats: [] };
-      } else {
-        const sd = data.streamingData || {};
-        out = { error: null, formats: sd.adaptiveFormats || [] };
-      }
-    }
+    const data = JSON.parse(stdout);
+    const formats = (data.formats || []).filter((f) => f && f.url);
+    out = { formats, error: null };
   } catch (e) {
-    out = { error: `InnerTube failed: ${e.message}`, formats: [] };
+    out = { formats: [], error: e.message };
   }
   YT_CACHE.set(cacheKey, out);
   return out;
@@ -411,7 +407,7 @@ async function probeInitLen(url) {
   let len = 1024; // fallback
   try {
     const res = await fetch(url, {
-      headers: { 'User-Agent': YT_UA, Range: 'bytes=0-4194303' },
+      headers: { 'User-Agent': UA, Range: 'bytes=0-1048575' },
       signal: AbortSignal.timeout(10000),
     });
     const buf = Buffer.from(await res.arrayBuffer());
@@ -428,16 +424,18 @@ function escapeXml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-// Build a DASH MPD manifest from YouTube adaptive formats, rewriting every
+// Build a DASH MPD manifest from yt-dlp adaptive formats, rewriting every
 // segment URL to route through this server's segment proxy.
 async function buildDashMpd(proxyBase, formats) {
+  // yt-dlp formats: video-only has vcodec !== 'none'; audio-only has acodec
+  // !== 'none' and vcodec === 'none'.
   const videos = formats
-    .filter((f) => (f.mimeType || '').startsWith('video/'))
-    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+    .filter((f) => f.vcodec && f.vcodec !== 'none' && f.url)
+    .sort((a, b) => (b.vbr || b.bitrate || 0) - (a.vbr || a.bitrate || 0))
     .slice(0, 6);
   const audios = formats
-    .filter((f) => (f.mimeType || '').startsWith('audio/'))
-    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+    .filter((f) => f.acodec && f.acodec !== 'none' && (f.vcodec === 'none' || !f.vcodec) && f.url)
+    .sort((a, b) => (b.abr || b.bitrate || 0) - (a.abr || a.bitrate || 0))
     .slice(0, 2);
 
   const probed = await Promise.all(
@@ -445,19 +443,19 @@ async function buildDashMpd(proxyBase, formats) {
   );
 
   const vReps = probed
-    .filter((p) => (p.f.mimeType || '').startsWith('video/'))
+    .filter((p) => p.f.vcodec && p.f.vcodec !== 'none')
     .map((p) => {
       const f = p.f;
       const url = `${proxyBase}?u=${encodeURIComponent(f.url)}`;
-      return `      <Representation id="${f.itag}" bandwidth="${f.bitrate || 1000000}" width="${f.width || 0}" height="${f.height || 0}" codecs="${escapeXml(f.codecs || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
+      return `      <Representation id="${f.itag}" bandwidth="${f.vbr || f.bitrate || 1000000}" width="${f.width || 0}" height="${f.height || 0}" codecs="${escapeXml(f.vcodec || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
     }).join('\n');
 
   const aReps = probed
-    .filter((p) => (p.f.mimeType || '').startsWith('audio/'))
+    .filter((p) => p.f.acodec && p.f.acodec !== 'none')
     .map((p) => {
       const f = p.f;
       const url = `${proxyBase}?u=${encodeURIComponent(f.url)}`;
-      return `      <Representation id="${f.itag}" bandwidth="${f.bitrate || 100000}" codecs="${escapeXml(f.codecs || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
+      return `      <Representation id="${f.itag}" bandwidth="${f.abr || f.bitrate || 100000}" codecs="${escapeXml(f.acodec || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
     }).join('\n');
 
   if (!vReps && !aReps) return { manifest: null, error: 'no playable formats' };
@@ -471,11 +469,11 @@ async function buildDashMpd(proxyBase, formats) {
 async function handleManifest(req, res, u, key) {
   const proto = req.socket && req.socket.encrypted ? 'https' : 'http';
   const proxyBase = `${proto}://${req.headers.host}/y`;
-  const player = await innertubePlayer(key);
-  if (player.error || !player.formats.length) {
-    return send(res, 502, { error: player.error || 'no stream available', key });
+  const extracted = await ytdlExtract(key);
+  if (extracted.error || !extracted.formats.length) {
+    return send(res, 502, { error: extracted.error || 'no stream available', key });
   }
-  const { manifest, error } = await buildDashMpd(proxyBase, player.formats);
+  const { manifest, error } = await buildDashMpd(proxyBase, extracted.formats);
   if (error) return send(res, 502, { error, key });
   send(res, 200, manifest, 'application/dash+xml');
 }
@@ -914,5 +912,16 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
     console.warn('[warn] UPSTREAM_BASE not set — no subtitle source configured. Set it to a Stremio subtitle addon base (no /manifest.json).');
   } else {
     console.log(`[info] upstream sources: ${CONFIG.UPSTREAM_BASE.join(', ')}`);
+  }
+  // Check yt-dlp availability (trailers need it + the bgutil sidecar).
+  try {
+    const r = spawnSync(CONFIG.YTDLP_PATH, ['--version'], { stdio: 'ignore' });
+    if (r.error || r.status !== 0) {
+      console.warn(`[warn] yt-dlp not found at '${CONFIG.YTDLP_PATH}' — trailer streaming (/y, /p) will return 502. Install yt-dlp + bgutil-ytdlp-pot-provider.`);
+    } else {
+      console.log(`[info] yt-dlp ready (${CONFIG.YTDLP_PATH}). PO-token sidecar: ${CONFIG.POT_PROVIDER_URL}`);
+    }
+  } catch {
+    console.warn(`[warn] yt-dlp not found at '${CONFIG.YTDLP_PATH}' — trailer streaming (/y, /p) will return 502.`);
   }
 });

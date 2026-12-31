@@ -106,8 +106,12 @@ All configuration is environment variables (copy `.env.example`):
 | `PORT` / `HOST` | no | `3000` / `0.0.0.0`. |
 | `CACHE_TTL` / `TMDB_CACHE_TTL` | no | Response / id-mapping cache TTLs in seconds. |
 | `TMDB_API_BASE` | no | Override the TMDB API base (useful for testing). |
+| `YTDLP_PATH` | no | Path to the `yt-dlp` executable. Default `yt-dlp`. Needed for trailers. |
+| `POT_PROVIDER_URL` | no | URL of the bgutil PO-token sidecar. Default `http://127.0.0.1:4416`. Needed for trailers. |
+| `YTDLP_TIMEOUT` | no | yt-dlp extraction timeout in ms. Default `30000`. |
 
-**You only need to set `TMDB_API_KEY`.** The two keyless subtitle sources are built in.
+**You only need to set `TMDB_API_KEY`** for subtitles. **Trailers additionally need
+yt-dlp + the bgutil sidecar** (see the Trailers section below).
 
 ## Trailers (adaptive streaming, "just play")
 
@@ -140,15 +144,35 @@ GET  /state?key=<videoKey>    → { "muted": true|false }
 1. `GET /t/:id` resolves the id (TMDB or IMDb) via TMDB, finds the best trailer, and
    returns its YouTube key.
 2. `GET /p/:id` (or your own player pointed at `/y/:key`) fetches the DASH manifest.
-3. The server calls YouTube's **InnerTube** `player` endpoint (ANDROID client — no API
-   key, returns direct non-deciphered stream URLs) and builds a **DASH MPD manifest**
-   with separate video + audio representations at multiple bitrates.
-4. Every segment URL is rewritten to `/y?u=...` so the browser fetches segments through
-   the server. dash.js picks the highest quality it can sustain — **adaptive, no control**.
+3. The server calls **yt-dlp** to extract the adaptive format URLs. yt-dlp handles
+   YouTube's **PO token** (Proof-of-Origin) attestation wall via the **bgutil
+   sidecar**, and returns deciphered, directly-playable stream URLs.
+4. The server builds a **DASH MPD manifest** with separate video + audio representations
+   at multiple bitrates, rewrites every segment URL to `/y?u=...`, and dash.js picks the
+   highest quality it can sustain — **adaptive, no control**.
 
-> **Note:** This proxies YouTube's own stream URLs. YouTube's signature/cipher scheme
-> changes over time; if playback breaks, the InnerTube client version may need bumping
-> (it's the `clientVersion` in `server.js`). This is the same approach yt-dlp uses.
+> **Note:** YouTube now requires PO tokens for all InnerTube clients, so raw InnerTube
+> calls fail (400/403/UNPLAYABLE). yt-dlp + bgutil is the reliable path that solves this.
+> Keep yt-dlp and the bgutil sidecar updated — YouTube changes its attestation regularly.
+
+### Deployment requirements (trailers)
+
+Trailer streaming needs **two extra services** on the server (subtitles alone need only
+`TMDB_API_KEY`):
+
+1. **yt-dlp** (Python) — extracts the stream URLs:
+   ```bash
+   pip install yt-dlp bgutil-ytdlp-pot-provider
+   ```
+2. **bgutil PO-token sidecar** — mints the PO tokens YouTube requires. Run it as a
+   separate service (Docker recommended):
+   ```bash
+   docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
+   ```
+
+The server finds yt-dlp via `YTDLP_PATH` (default `yt-dlp`) and the sidecar via
+`POT_PROVIDER_URL` (default `http://127.0.0.1:4416`). If yt-dlp isn't installed, the
+`/y` and `/p` routes return 502 — subtitles (`/m`, `/s`) keep working.
 
 ## Run locally
 
@@ -170,8 +194,13 @@ addon so id-mapping, normalization, and the proxy guards are exercised without n
 ## Pterodactyl deployment
 
 - **Application**: Node.js, **Startup**: `node server.js`, **Port**: the port you set in `PORT`.
-- **Env**: add only `TMDB_API_KEY` in the panel's environment variables. The subtitle sources
+- **Env**: add `TMDB_API_KEY` in the panel's environment variables. The subtitle sources
   are built into the code — no `UPSTREAM_BASE` needed. Do **not** commit `.env`.
+- **Trailers (optional)**: trailer streaming needs **yt-dlp** + the **bgutil sidecar**
+  running on the same host. Install yt-dlp (`pip install yt-dlp bgutil-ytdlp-pot-provider`)
+  and run the bgutil container (`docker run -d -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider`).
+  Set `YTDLP_PATH` and `POT_PROVIDER_URL` if they differ from the defaults. Without these,
+  `/y` and `/p` return 502 but subtitles keep working.
 
 ## Notes
 
