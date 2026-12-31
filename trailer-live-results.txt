@@ -1,4 +1,4 @@
-3 check(s) failed
+2 check(s) failed
 
 --- config ---
 POT_PROVIDER_URL=(empty)
@@ -8,8 +8,12 @@ POT_PROVIDER_URL=(empty)
   ✗ returns a YouTube key (got null)
   ✗ returns stream_url
   ✓ returns player_url
-  ✗ /y/:key returns 200 (got 502: {
-  "error": "yt-dlp exited 1: ERROR: [youtube] dQw4w9WgXcQ: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriat)
+  ✓ /y/:key returns 200
+  ✓ manifest is MPD
+  ✓ has representations
+  ✓ has proxied URLs
+  ✓ has video codecs
+  ✓ has audio codecs
 
 --- server stderr ---
 
