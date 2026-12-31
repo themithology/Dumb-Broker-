@@ -24,16 +24,45 @@ FAIL: /p/550 returned 500
   (TMDB body: {"input_id":"550","kind_filter":"all","count":4,"best":null,"stream_url":null,"player_url":"http://127.0.0.1:4130/p/550","trailers":[{"id":"64fb16fbdb4ed610343d72c3","site":"youtube","type":"Trailer","name":"20th Anniversary Trailer","key":"dfeUzm6KF4g","size":1080,"official":true,"published_at":"20)
 
 --- Step 3: GET /y/dQw4w9WgXcQ (DASH MPD) ---
-  status: 502
-  content-type: application/json; charset=utf-8
-  body length: 185
-FAIL: /y/dQw4w9WgXcQ returned 502
-  body: {
-  "error": "yt-dlp exited 1 (default): ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available. Use --list-formats for a list of available formats\n",
-  "key": "dQw4w9WgXcQ"
+  status: 200
+  content-type: application/dash+xml; charset=utf-8
+  body length: 3447
+  ✓ MPD returned
+  has <MPD: true
+  has Representation: true
+  has proxied /y?u=: true
+  has m3u8 (BAD): false
+  has hls_playlist (BAD): false
+  player client used: android_vr
+
+  BaseURL count: 2
+  [0] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr2---sn-vgqsrndl.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798760539%26ei%3D-5M2a4XxMqSoir4PvKCT0A8%26ip%3D135.119.111.209%26id%3Do-AKVv_VSb-301aSxB83myIZZWO0hK92IGWM3DykyORbGg%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1272%26met%3D1798738939%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-vgqsrndl%252Csn-q4fzened%26ms%3Daub%252Conr%26mv%3Du%26mvi%3D2%26pl%3D18%26rms%3Daub%252Caub%26pcm2%3Dno%26bui%3DAZIlyCgWuGrGOnPVWA3YyaviVIvCg5zqo_rFpCvqP5Rx0ZBQR4LArQCN7HBTfp4auSa93uLbNDn7njGI%26spc%3DnfZ8ZsV0H8x2gJGtH8qSxwbHikSvbZU9mSA7tvdqYWrOK-S8yOIWFE9YRA%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798738512%26fvip%3D5%26epbp%3D1%26fexp%3D51565115%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRgIhAPno04ibXeqxOuNQqtawg5MpP4kxril0dhVLmm_zMkr4AiEA4w5AkKQgrozWYiHp1SZn7fbt9ZY0J7KBQd_glQu3gMw%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%26lsig%3DAPaTxxMwRQIhAMQmlroptBpyW7O-YypyRLZ8mvDM68j0u9BoYx6phRFGAiBrONA4DNnHChZRkfWnfvD_rPJruQrpFnjfg4e0R0wHVw%253D%253D
+  [1] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr2---sn-vgqsrndl.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798760539%26ei%3D-5M2a4XxMqSoir4PvKCT0A8%26ip%3D135.119.111.209%26id%3Do-AKVv_VSb-301aSxB83myIZZWO0hK92IGWM3DykyORbGg%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1272%26met%3D1798738939%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-vgqsrndl%252Csn-q4fzened%26ms%3Daub%252Conr%26mv%3Du%26mvi%3D2%26pl%3D18%26rms%3Daub%252Caub%26pcm2%3Dno%26bui%3DAZIlyCgWuGrGOnPVWA3YyaviVIvCg5zqo_rFpCvqP5Rx0ZBQR4LArQCN7HBTfp4auSa93uLbNDn7njGI%26spc%3DnfZ8ZsV0H8x2gJGtH8qSxwbHikSvbZU9mSA7tvdqYWrOK-S8yOIWFE9YRA%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798738512%26fvip%3D5%26epbp%3D1%26fexp%3D51565115%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRgIhAPno04ibXeqxOuNQqtawg5MpP4kxril0dhVLmm_zMkr4AiEA4w5AkKQgrozWYiHp1SZn7fbt9ZY0J7KBQd_glQu3gMw%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%26lsig%3DAPaTxxMwRQIhAMQmlroptBpyW7O-YypyRLZ8mvDM68j0u9BoYx6phRFGAiBrONA4DNnHChZRkfWnfvD_rPJruQrpFnjfg4e0R0wHVw%253D%253D
+
+  non-https count: 2 (expected http in CI local test)
+
+--- Step 4: GET /y?u= (first segment through proxy) ---
+  upstream URL: https://rr2---sn-vgqsrndl.googlevideo.com/videoplayback?expire=1798760539&ei=-5M2a4XxMqSoir4PvKCT0A8&ip=135.119.111.209&...
+  proxy status: 502
+  proxy content-type: application/json; charset=utf-8
+  proxy content-length: null
+  body bytes: 34
+  body hex head: 7b0a2020226572726f72223a2022757073747265616d20485454502034303322
+  body as text head: {
+  "error": "upstream HTTP 403"
 }
+FAIL: segment too small (34 bytes)
 
 --- Step 5: MPD structure validation ---
+  ✓ has xmlns
+  ✓ has <Period>
+  ✓ has AdaptationSet
+  ✓ has SegmentBase
+  ✓ has Initialization range
+  ✓ has bandwidth attribute
+  ✓ has codecs attribute
+  ✓ video AdaptationSet present
+  ✓ audio AdaptationSet present
 
 === /server stderr (last 2000 chars) ===
 
