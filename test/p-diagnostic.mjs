@@ -121,6 +121,12 @@ try {
     log(`  has m3u8 (BAD): ${mpd.includes('.m3u8')}`);
     log(`  has hls_playlist (BAD): ${mpd.includes('hls_playlist')}`);
 
+    // Report which player client the server used to extract formats.
+    const clientMatch = mpd.match(/<!-- client: ([^>]+) -->/);
+    if (clientMatch) {
+      log(`  player client used: ${clientMatch[1]}`);
+    }
+
     // Extract all BaseURL URLs
     const baseUrls = [...mpd.matchAll(/<BaseURL>(.*?)<\/BaseURL>/g)].map((m) => m[1]);
     log(`\n  BaseURL count: ${baseUrls.length}`);

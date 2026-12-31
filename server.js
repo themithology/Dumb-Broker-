@@ -397,17 +397,25 @@ const YT_CACHE = makeCache(60 * 60 * 1000); // yt-dlp responses, 1h (URLs expire
 
 // Run yt-dlp to extract the adaptive format URLs for a YouTube video key.
 // yt-dlp needs the bgutil PO-token sidecar for YouTube's attestation wall.
-async function ytdlExtract(key) {
-  const cacheKey = `ytdl:${key}`;
-  const cached = YT_CACHE.get(cacheKey);
-  if (cached !== undefined) return cached;
+// Player clients that don't require PO tokens (per the yt-dlp PO Token Guide).
+// YouTube applies bot checks differently per client — a video blocked on
+// `web` may load on `tv_downgraded` or `android_vr`. We try each in order,
+// then fall back to the default web client (which uses the POT provider).
+const YT_CLIENT_LADDER = ['tv_downgraded', 'android_vr', 'web_embedded', 'default'];
 
+// Run yt-dlp once with a specific player client. Returns { stdout, stderr, code }.
+function runYtDlp(key, playerClient) {
   const url = `https://www.youtube.com/watch?v=${key}`;
   const args = ['-J', '--no-playlist', '--no-warnings', '--no-cache', '--no-part'];
   // Point yt-dlp at the provisioned plugin directory so it loads the POT provider.
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
   if (existsSync(pluginDir)) {
     args.push('--plugin-dirs', pluginDir);
+  }
+  // Player client selection. "default" means no --extractor-args for player_client,
+  // letting yt-dlp use its built-in default (web) + POT provider.
+  if (playerClient !== 'default') {
+    args.push('--extractor-args', `youtube:player_client=${playerClient}`);
   }
   if (CONFIG.POT_PROVIDER_URL) {
     args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
@@ -419,34 +427,57 @@ async function ytdlExtract(key) {
   }
   args.push(url);
 
-  let out;
-  try {
-    const stdout = await new Promise((resolve, reject) => {
-      const proc = spawn(CONFIG.YTDLP_PATH, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      let s = '', e = '';
-      proc.stdout.on('data', (d) => { s += d; });
-      proc.stderr.on('data', (d) => { e += d; });
-      proc.on('error', reject);
-      const timer = setTimeout(() => { proc.kill(); reject(new Error('yt-dlp timeout')); }, CONFIG.YTDLP_TIMEOUT);
-      proc.on('close', (code) => {
-        clearTimeout(timer);
-        if (code === 0) resolve(s);
-        else reject(new Error(`yt-dlp exited ${code}: ${e.slice(0, 600)}`));
+  return new Promise((resolve) => {
+    const proc = spawn(CONFIG.YTDLP_PATH, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let s = '', e = '';
+    proc.stdout.on('data', (d) => { s += d; });
+    proc.stderr.on('data', (d) => { e += d; });
+    proc.on('error', (err) => resolve({ stdout: '', stderr: err.message, code: -1 }));
+    const timer = setTimeout(() => { proc.kill(); resolve({ stdout: '', stderr: 'yt-dlp timeout', code: -1 }); }, CONFIG.YTDLP_TIMEOUT);
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ stdout: s, stderr: e, code });
+    });
+  });
+}
+
+async function ytdlExtract(key) {
+  const cacheKey = `ytdl:${key}`;
+  const cached = YT_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  // Try each player client in the ladder. The first one that returns
+  // playable formats wins. This is the #1 free fix for YouTube's bot-check
+  // on datacenter IPs — different clients are bot-gated differently.
+  let lastError = '';
+  for (const client of YT_CLIENT_LADDER) {
+    const { stdout, stderr, code } = await runYtDlp(key, client);
+    if (code !== 0) {
+      lastError = `yt-dlp exited ${code} (${client}): ${stderr.slice(0, 400)}`;
+      continue;
+    }
+    try {
+      const data = JSON.parse(stdout);
+      // Filter to direct media URLs only — exclude HLS playlists (M3U8).
+      // dash.js cannot play HLS; it needs direct fMP4/webm segment URLs.
+      const formats = (data.formats || []).filter((f) => {
+        if (!f || !f.url) return false;
+        if (f.ext === 'm3u8') return false;
+        if (f.url.includes('hls_playlist')) return false;
+        return true;
       });
-    });
-    const data = JSON.parse(stdout);
-    // Filter to direct media URLs only — exclude HLS playlists (M3U8).
-    // dash.js cannot play HLS; it needs direct fMP4/webm segment URLs.
-    const formats = (data.formats || []).filter((f) => {
-      if (!f || !f.url) return false;
-      if (f.ext === 'm3u8') return false;
-      if (f.url.includes('hls_playlist')) return false;
-      return true;
-    });
-    out = { formats, error: null };
-  } catch (e) {
-    out = { formats: [], error: e.message };
+      if (formats.length > 0) {
+        const out = { formats, error: null, client };
+        YT_CACHE.set(cacheKey, out);
+        return out;
+      }
+      lastError = `yt-dlp (${client}) returned no playable formats`;
+    } catch (e) {
+      lastError = `yt-dlp (${client}) JSON parse error: ${e.message}`;
+    }
   }
+
+  const out = { formats: [], error: lastError || 'yt-dlp failed for all player clients' };
   YT_CACHE.set(cacheKey, out);
   return out;
 }
@@ -479,7 +510,7 @@ function escapeXml(s) {
 
 // Build a DASH MPD manifest from yt-dlp adaptive formats, rewriting every
 // segment URL to route through this server's segment proxy.
-async function buildDashMpd(proxyBase, formats) {
+async function buildDashMpd(proxyBase, formats, client) {
   // yt-dlp formats: video-only has vcodec !== 'none'; audio-only has acodec
   // !== 'none' and vcodec === 'none'.
   const videos = formats
@@ -513,7 +544,7 @@ async function buildDashMpd(proxyBase, formats) {
 
   if (!vReps && !aReps) return { manifest: null, error: 'no playable formats' };
   return {
-    manifest: `<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" type="static">\n  <Period>\n    <AdaptationSet mimeType="video/mp4">\n${vReps}\n    </AdaptationSet>\n    <AdaptationSet mimeType="audio/mp4">\n${aReps}\n    </AdaptationSet>\n  </Period>\n</MPD>`,
+    manifest: `<?xml version="1.0"?>\n<!-- client: ${escapeXml(client || 'default')} -->\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" type="static">\n  <Period>\n    <AdaptationSet mimeType="video/mp4">\n${vReps}\n    </AdaptationSet>\n    <AdaptationSet mimeType="audio/mp4">\n${aReps}\n    </AdaptationSet>\n  </Period>\n</MPD>`,
     error: null,
   };
 }
@@ -526,7 +557,7 @@ async function handleManifest(req, res, u, key) {
   if (extracted.error || !extracted.formats.length) {
     return send(res, 502, { error: extracted.error || 'no stream available', key });
   }
-  const { manifest, error } = await buildDashMpd(proxyBase, extracted.formats);
+  const { manifest, error } = await buildDashMpd(proxyBase, extracted.formats, extracted.client);
   if (error) return send(res, 502, { error, key });
   send(res, 200, manifest, 'application/dash+xml');
 }
