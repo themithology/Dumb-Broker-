@@ -142,10 +142,17 @@ try {
 
     // 4. Fetch a real segment through the proxy
     if (baseUrls.length > 0) {
-      const decoded = decodeURIComponent(baseUrls[0].split('?u=')[1] || '');
+      // Parse the proxy URL properly: extract ?u= and &ua= separately.
+      const proxyUrl = new URL(baseUrls[0]);
+      const decoded = proxyUrl.searchParams.get('u') || '';
+      const uaParam = proxyUrl.searchParams.get('ua') || '';
       log(`\n--- Step 4: GET /y?u= (first segment through proxy) ---`);
       log(`  upstream URL: ${decoded.slice(0, 120)}...`);
-      const segRes = await fetch(`http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}`, {
+      log(`  UA param: ${uaParam.slice(0, 60)}...`);
+      const proxyUrlStr = uaParam
+        ? `http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}&ua=${encodeURIComponent(uaParam)}`
+        : `http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}`;
+      const segRes = await fetch(proxyUrlStr, {
         headers: { 'Range': 'bytes=0-4095' },
       });
       const segBuf = Buffer.from(await segRes.arrayBuffer());
