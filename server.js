@@ -424,6 +424,23 @@ const YT_CLIENT_UA = {
   default: UA,
 };
 
+// Additional headers that VIP format URLs (fvip) require. YouTube returns
+// 403 on segment requests without these, even with a matching User-Agent.
+// These are the headers yt-dlp itself sends per client.
+const YT_CLIENT_ORIGIN = {
+  web_embedded: 'https://www.youtube.com',
+  tv_downgraded: 'https://www.youtube.com',
+  android_vr: 'https://www.youtube.com',
+  default: '',
+};
+
+const YT_CLIENT_REFERER = {
+  web_embedded: 'https://www.youtube.com/',
+  tv_downgraded: 'https://www.youtube.com/',
+  android_vr: 'https://www.youtube.com/',
+  default: '',
+};
+
 // Run yt-dlp once with a specific player client. Returns { stdout, stderr, code }.
 function runYtDlp(key, playerClient) {
   const url = `https://www.youtube.com/watch?v=${key}`;
@@ -576,7 +593,13 @@ async function buildDashMpd(proxyBase, formats, client) {
   const clientUA = YT_CLIENT_UA[client] || UA;
   // Encode the client UA so the segment proxy can send the matching User-Agent.
   // Format URLs are signed for the extracting client's UA — wrong UA = 403.
+  // VIP format URLs (fvip) also need Origin/Referer — without them, 403.
   const uaParam = `&ua=${encodeURIComponent(clientUA)}`;
+  const origin = YT_CLIENT_ORIGIN[client] || '';
+  const referer = YT_CLIENT_REFERER[client] || '';
+  const extraParams = (origin ? `&origin=${encodeURIComponent(origin)}` : '')
+    + (referer ? `&referer=${encodeURIComponent(referer)}` : '');
+  const paramSuffix = uaParam + extraParams;
   // yt-dlp formats: video-only has vcodec !== 'none'; audio-only has acodec
   // !== 'none' and vcodec === 'none'.
   const videos = formats
@@ -596,7 +619,7 @@ async function buildDashMpd(proxyBase, formats, client) {
     .filter((p) => p.f.vcodec && p.f.vcodec !== 'none')
     .map((p) => {
       const f = p.f;
-      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}${uaParam}`;
+      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}${paramSuffix}`;
       return `      <Representation id="${f.itag}" bandwidth="${f.vbr || f.bitrate || 1000000}" width="${f.width || 0}" height="${f.height || 0}" codecs="${escapeXml(f.vcodec || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
     }).join('\n');
 
@@ -604,7 +627,7 @@ async function buildDashMpd(proxyBase, formats, client) {
     .filter((p) => p.f.acodec && p.f.acodec !== 'none')
     .map((p) => {
       const f = p.f;
-      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}${uaParam}`;
+      const url = `${proxyBase}?u=${encodeURIComponent(f.url)}${paramSuffix}`;
       return `      <Representation id="${f.itag}" bandwidth="${f.abr || f.bitrate || 100000}" codecs="${escapeXml(f.acodec || '')}">\n        <BaseURL>${escapeXml(url)}</BaseURL>\n        <SegmentBase><Initialization range="0-${p.len}"/></SegmentBase>\n      </Representation>`;
     }).join('\n');
 
@@ -648,6 +671,13 @@ async function handleSegment(req, res, u) {
     // Format URLs are signed for the extracting client's UA — wrong UA = 403.
     const clientUA = u.searchParams.get('ua');
     const h = { 'User-Agent': clientUA || UA };
+    // VIP format URLs (fvip) require Origin/Referer headers that yt-dlp
+    // normally sends. Without them, YouTube returns 403 even with a
+    // matching User-Agent. These are passed through from the MPD.
+    const origin = u.searchParams.get('origin');
+    const referer = u.searchParams.get('referer');
+    if (origin) h['Origin'] = origin;
+    if (referer) h['Referer'] = referer;
     if (req.headers.range) h.Range = req.headers.range;
     const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
     if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
