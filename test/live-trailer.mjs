@@ -37,7 +37,10 @@ const srv = await startServer({
 });
 
 let failures = 0;
+const results = [];
 function check(name, cond, extra = '') {
+  const line = `  ${cond ? '✓' : '✗'} ${name}${extra && !cond ? ' ' + extra : ''}`;
+  results.push(line);
   if (cond) {
     console.log(`  ✓ ${name}`);
   } else {
@@ -84,7 +87,7 @@ const summary = failures > 0
 console.log('\n' + summary);
 
 // Write results to a file so CI can commit it for reading (gh run --log is flaky).
-writeFileSync('trailer-live-results.txt', summary + '\n\n--- server stderr ---\n' + serverStderr.slice(-3000) + '\n');
+writeFileSync('trailer-live-results.txt', summary + '\n\n--- checks ---\n' + results.join('\n') + '\n\n--- server stderr ---\n' + serverStderr.slice(-3000) + '\n');
 
 if (failures > 0) {
   process.exit(1);
