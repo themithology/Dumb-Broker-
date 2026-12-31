@@ -1,35 +1,6 @@
 === WARP daemon startup ===
-daemon binary: 
-WARP_DAEMON_BINARY_NOT_FOUND
-/.
-/bin
-/bin/warp-cli
-/bin/warp-dex
-/bin/warp-diag
-/bin/warp-svc
-/etc
-/etc/xdg
-/etc/xdg/autostart
-/usr
-/usr/lib
-/usr/lib/systemd
-/usr/lib/systemd/user
-/usr/lib/systemd/user/warp-taskbar.service
-/usr/lib/warp
-/usr/lib/warp/data
-/usr/lib/warp/data/flutter_assets
-/usr/lib/warp/data/flutter_assets/AssetManifest.bin
-/usr/lib/warp/data/flutter_assets/FontManifest.json
-/usr/lib/warp/data/flutter_assets/NOTICES.Z
-WARP_DAEMON_NOT_RUNNING
-=== daemon.log ===
-=== accept TOS ===
-error: unrecognized subcommand 'accept-tos'
-
-Usage: warp-cli [OPTIONS] <COMMAND>
-
-For more information, try '--help'.
-exit: 2
+daemon binary: /bin/warp-svc
+WARP_DAEMON_RUNNING
 === warp-cli mode proxy ===
 Error: Missing registration. Try running: "warp-cli registration new"
 exit: 1
