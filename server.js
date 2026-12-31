@@ -1641,32 +1641,44 @@ async function provisionDeps() {
   const pluginsDir = path.join(depsDir, 'plugins');
 
   // --- yt-dlp standalone binary ---
-  if (!existsSync(CONFIG.YTDLP_PATH) || !existsSync(CONFIG.BGUTIL_POT_PATH)) {
+  // Check if yt-dlp is missing OR corrupted (fails self-test), OR if
+  // bgutil-pot is missing. If any of these is true, run the provision block.
+  const ytdlpNeedsFix = !existsSync(CONFIG.YTDLP_PATH) || !testBinary(CONFIG.YTDLP_PATH);
+  const bgutilNeedsFix = !existsSync(CONFIG.BGUTIL_POT_PATH);
+  if (ytdlpNeedsFix || bgutilNeedsFix) {
     console.log(`[provision] Downloading yt-dlp + bgutil-pot for ${arch}...`);
     mkdirSync(depsDir, { recursive: true });
 
     // yt-dlp standalone (PyInstaller — bundles Python, no install needed)
     const ytdlpUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux${arch === 'aarch64' ? '_aarch64' : ''}`;
-    if (!existsSync(CONFIG.YTDLP_PATH) || !testBinary(CONFIG.YTDLP_PATH)) {
+    if (ytdlpNeedsFix) {
       // If the binary exists but fails the self-test, delete it (corrupted download).
-      if (existsSync(CONFIG.YTDLP_PATH) && !testBinary(CONFIG.YTDLP_PATH)) {
+      if (existsSync(CONFIG.YTDLP_PATH)) {
         console.warn(`[provision]  yt-dlp binary exists but is corrupted — deleting and re-downloading...`);
         try { unlinkSync(CONFIG.YTDLP_PATH); } catch {}
       }
-      try {
-        console.log(`[provision]  yt-dlp → ${CONFIG.YTDLP_PATH}`);
-        await downloadFile(ytdlpUrl, CONFIG.YTDLP_PATH);
-        chmodSync(CONFIG.YTDLP_PATH, 0o755);
-        // Verify the downloaded binary actually works
-        if (!testBinary(CONFIG.YTDLP_PATH)) {
-          console.warn(`[provision]  yt-dlp download succeeded but binary fails self-test — deleting...`);
+      // Retry download up to 3 times — GitHub CDN downloads can truncate on slow connections.
+      let ytdlpOk = false;
+      for (let attempt = 1; attempt <= 3 && !ytdlpOk; attempt++) {
+        try {
+          console.log(`[provision]  yt-dlp → ${CONFIG.YTDLP_PATH} (attempt ${attempt}/3)`);
+          await downloadFile(ytdlpUrl, CONFIG.YTDLP_PATH);
+          chmodSync(CONFIG.YTDLP_PATH, 0o755);
+          if (testBinary(CONFIG.YTDLP_PATH)) {
+            const ver = spawnSync(CONFIG.YTDLP_PATH, ['--version'], { stdio: 'pipe' }).stdout?.toString().trim();
+            console.log(`[provision]  yt-dlp verified (${ver})`);
+            ytdlpOk = true;
+          } else {
+            console.warn(`[provision]  yt-dlp download succeeded but binary fails self-test — deleting (attempt ${attempt})...`);
+            try { unlinkSync(CONFIG.YTDLP_PATH); } catch {}
+          }
+        } catch (e) {
+          console.warn(`[provision]  yt-dlp download attempt ${attempt} failed: ${e.message}`);
           try { unlinkSync(CONFIG.YTDLP_PATH); } catch {}
-          console.warn(`[provision]  yt-dlp will be re-downloaded on next restart.`);
-        } else {
-          console.log(`[provision]  yt-dlp verified (${spawnSync(CONFIG.YTDLP_PATH, ['--version'], { stdio: 'pipe' }).stdout?.toString().trim()})`);
         }
-      } catch (e) {
-        console.warn(`[provision]  yt-dlp download failed: ${e.message}. Trailers will 502.`);
+      }
+      if (!ytdlpOk) {
+        console.warn(`[provision]  yt-dlp could not be downloaded after 3 attempts. Trailers will 502.`);
       }
     }
 
