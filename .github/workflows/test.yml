@@ -61,3 +61,12 @@ jobs:
           node-version: 22
       - name: Probe YouTube InnerTube clients
         run: node test/probe-yt.mjs
+      - name: Commit probe results
+        run: |
+          git config user.name "ci-probe"
+          git config user.email "ci@probe.local"
+          git add yt-probe-results.txt
+          git commit -m "yt-probe results" || echo "no changes"
+          git fetch origin arena/32caeabc-dumb-broker
+          git rebase origin/arena/32caeabc-dumb-broker
+          git push origin arena/32caeabc-dumb-broker

@@ -89,4 +89,8 @@ for (const c of CLIENTS) {
   results.push(entry);
 }
 
-console.log(JSON.stringify(results, null, 2));
+const out = JSON.stringify(results, null, 2);
+console.log(out);
+// Also write to a file so CI can commit it for reading (gh run --log is flaky).
+const { writeFileSync } = await import('node:fs');
+writeFileSync('yt-probe-results.txt', out + '\n');
