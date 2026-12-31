@@ -21,6 +21,10 @@ Provisioning done.
   status: 200
   content-type: application/dash+xml; charset=utf-8
   ✓ MPD manifest loads
+  first segment proxy URL: /y?u=https%3A%2F%2Frr1---sn-vgqsrnsr.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798771439%26ei%3Dj7...
+  segment status: 206, bytes: 0
+  content-type: application/octet-stream
+FAIL: segment returned status 206, 0 bytes
 
 --- Step 4: Verify WARP proxy wiring ---
   YTDLP_PROXY: socks5://127.0.0.1:40000
@@ -50,7 +54,8 @@ Provisioning done.
 === /server stderr (last 2000 chars) ===
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: extracted 4 format(s) (2909ms, code 0)
+[ytdl] android_vr: extracted 4 format(s) (2736ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
-[probe] cached 0B for https://rr4---sn-vgqskndz.googlevideo.com/videoplayback?expire=1798771223&ei=t70...
+[probe] cached 0B for https://rr1---sn-vgqsrnsr.googlevideo.com/videoplayback?expire=1798771439&ei=j74...
+[seg] cache check: target=https://rr1---sn-vgqsrnsr.googlevideo.com/videoplayback?expire=1798771439&ei=j74... cached=0B cacheSize=1
 
