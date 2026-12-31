@@ -1,0 +1,46 @@
+[
+  {
+    "client": "ANDROID",
+    "httpStatus": 400,
+    "playability": "(no playabilityStatus)",
+    "reason": null,
+    "adaptiveFormats": 0,
+    "hasDirectUrl": false,
+    "hasSignatureCipher": false,
+    "hlsvp": null,
+    "dashmpd": null
+  },
+  {
+    "client": "IOS",
+    "httpStatus": 400,
+    "playability": "(no playabilityStatus)",
+    "reason": null,
+    "adaptiveFormats": 0,
+    "hasDirectUrl": false,
+    "hasSignatureCipher": false,
+    "hlsvp": null,
+    "dashmpd": null
+  },
+  {
+    "client": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+    "httpStatus": 403,
+    "playability": "(no playabilityStatus)",
+    "reason": null,
+    "adaptiveFormats": 0,
+    "hasDirectUrl": false,
+    "hasSignatureCipher": false,
+    "hlsvp": null,
+    "dashmpd": null
+  },
+  {
+    "client": "WEB",
+    "httpStatus": 200,
+    "playability": "UNPLAYABLE",
+    "reason": "The page needs to be reloaded.",
+    "adaptiveFormats": 0,
+    "hasDirectUrl": false,
+    "hasSignatureCipher": false,
+    "hlsvp": null,
+    "dashmpd": null
+  }
+]
