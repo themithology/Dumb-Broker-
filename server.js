@@ -508,7 +508,12 @@ async function ytdlDownload(key) {
   const args = ['--no-playlist', '--no-warnings', '--no-cache', '--no-part',
     '--impersonate', 'chrome',
     '--sleep-requests', '1',
-    '-f', 'bv*[height<=720]+ba/b[height<=720]/b', // best 720p or lower
+    '--retries', '3',
+    '--fragment-retries', '3',
+    // Progressive format 18 (360p MP4, video+audio in one file) — these are
+    // NOT VIP/IP-bound like adaptive format URLs (fvip), so they may work
+    // on datacenter IPs where adaptive segments get 403.
+    '-f', '18/22/b',
     '-o', outPath,
   ];
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
@@ -516,8 +521,9 @@ async function ytdlDownload(key) {
     args.push('--plugin-dirs', pluginDir);
   }
   args.push(url);
-  // Try android_vr first (most reliable on datacenter IPs), then default.
-  const clients = ['android_vr', 'default'];
+  // Try multiple clients. ios historically gives non-VIP format URLs.
+  // android_vr extracts but VIP segments 403. default may work for some.
+  const clients = ['ios', 'android_vr', 'default'];
   let lastErr = '';
   for (const client of clients) {
     if (client !== 'default') {
