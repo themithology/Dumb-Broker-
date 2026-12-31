@@ -41,11 +41,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install yt-dlp + bgutil plugin
+      - name: Install yt-dlp + bgutil plugin (venv)
         run: |
-          pip install --quiet yt-dlp bgutil-ytdlp-pot-provider
+          python3 -m venv /opt/ytdlp-venv
+          source /opt/ytdlp-venv/bin/activate
+          pip install --quiet -U yt-dlp bgutil-ytdlp-pot-provider
           yt-dlp --version
-          yt-dlp --help 2>&1 | grep -q youtubepot-bgutilhttp && echo "bgutil plugin installed" || echo "WARNING: bgutil plugin not detected"
+          yt-dlp -v --simulate --no-playlist "https://www.youtube.com/watch?v=dQw4w9WgXcQ" 2>&1 | grep -i "PO Token Providers" || echo "WARNING: no PO Token Providers line"
       - name: Start bgutil PO-token sidecar
         run: |
           docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
@@ -64,19 +66,21 @@ jobs:
         run: |
           {
             echo "=== plugin check ==="
+            source /opt/ytdlp-venv/bin/activate
             yt-dlp --version
-            yt-dlp --list-plugins 2>&1 | grep -i youtubepot || echo "NO youtubepot plugin listed"
+            yt-dlp -v --simulate --no-playlist "https://www.youtube.com/watch?v=dQw4w9WgXcQ" 2>&1 | grep -i "PO Token Providers" || echo "WARNING: no PO Token Providers line"
             echo "=== sidecar direct probe ==="
             curl -sf http://127.0.0.1:4416/ping && echo " (ping ok)" || echo "ping failed"
             echo "=== yt-dlp verbose test ==="
             yt-dlp --no-playlist --no-warnings -J \
               --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" \
               --print "%(title)s" \
-              "https://www.youtube.com/watch?v=dQw4w9WgXcQ" 2>&1 | head -40 || true
+              "https://www.youtube.com/watch?v=dQw4w9WgXcQ" 2>&1 | head -50 || true
           } | tee trailer-diag-results.txt
       - name: Run live trailer streaming test
         env:
           POT_PROVIDER_URL: http://127.0.0.1:4416
+          YTDLP_PATH: /opt/ytdlp-venv/bin/yt-dlp
         run: node test/live-trailer.mjs
       - name: Stop sidecar
         if: always()
