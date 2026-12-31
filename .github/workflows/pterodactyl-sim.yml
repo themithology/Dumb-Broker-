@@ -1,0 +1,140 @@
+name: pterodactyl-sim
+
+# Test the server inside a Docker container that mimics a Pterodactyl
+# environment: non-root user, no systemd, no D-Bus, no sudo, no apt.
+# This is the environment the code actually runs in, so this catches
+# bugs that the bare GitHub Actions runner (root, full system) misses.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'arena/**']
+
+jobs:
+  pterodactyl-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Pterodactyl-like Docker image
+        run: |
+          # Create a Docker image that mimics Pterodactyl:
+          # - Non-root user "container" with home /home/container
+          # - Node.js 22
+          # - No sudo, no root, no systemd
+          # - curl for downloads (yt-dlp needs it)
+          # - tar for extracting wireproxy
+          cat > Dockerfile << 'EOF'
+          FROM node:22-bookworm-slim
+
+          # Create non-root user like Pterodactyl uses
+          RUN useradd -m -s /bin/bash container
+
+          # Install curl + tar (yt-dlp and wgcf need these)
+          RUN apt-get update -qq && \
+              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip && \
+              rm -rf /var/lib/apt/lists/*
+
+          # Set up as the container user
+          RUN mkdir -p /home/container && chown container:container /home/container
+          WORKDIR /home/container
+
+          USER container
+          ENV HOME=/home/container
+          ENV PORT=3000
+          ENV HOST=0.0.0.0
+
+          CMD ["node", "server.js"]
+          EOF
+
+          docker build -t pterodactyl-sim .
+
+      - name: Run server in Pterodactyl-like container
+        run: |
+          # Start the server inside the container as the non-root user.
+          # This is exactly how Pterodactyl runs it.
+          docker run -d \
+            --name ptero-test \
+            -p 3000:3000 \
+            -e YTDLP_PROXY=socks5://127.0.0.1:40000 \
+            -e WARP_ENABLED=1 \
+            -e TMDB_API_KEY=944473057acb13a9f84c233b9e3b5178 \
+            -e UPSTREAM_BASE=http://127.0.0.1:1 \
+            -v $PWD:/home/container \
+            pterodactyl-sim
+
+          # Wait for server to start listening
+          echo "Waiting for server to start..."
+          for i in $(seq 1 30); do
+            if curl -s http://127.0.0.1:3000/health >/dev/null 2>&1; then
+              echo "Server is listening after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+
+          # Wait for provisioning to complete (yt-dlp + WARP)
+          echo "Waiting for provisioning (yt-dlp + WARP)..."
+          for i in $(seq 1 120); do
+            LOGS=$(docker logs ptero-test 2>&1)
+            if echo "$LOGS" | grep -q "yt-dlp ready" && echo "$LOGS" | grep -qE "WARP tunnel verified|WARP proxy already running"; then
+              echo "Provisioning complete after ${i}s"
+              break
+            fi
+            if echo "$LOGS" | grep -qE "yt-dlp could not be downloaded|WARP could not"; then
+              echo "Provisioning FAILED"
+              break
+            fi
+            sleep 1
+          done
+
+          # Show server logs
+          echo "=== Server logs ==="
+          docker logs ptero-test 2>&1
+
+          # Check: is wireproxy running?
+          echo "=== Checking wireproxy ==="
+          docker exec ptero-test bash -c 'curl -x socks5://127.0.0.1:40000 --max-time 5 -s https://1.1.1.1 2>&1 | head -c 100' 2>&1
+          echo ""
+
+          # Check: is yt-dlp working?
+          echo "=== Checking yt-dlp ==="
+          docker exec ptero-test bash -c '/home/container/deps/yt-dlp --version' 2>&1
+          echo ""
+
+          # Check: does wgcf-profile.conf / wgcf.conf exist?
+          echo "=== Checking WARP config ==="
+          docker exec ptero-test bash -c 'ls -la /home/container/deps/warp/' 2>&1
+          echo ""
+
+          # Test streaming
+          echo "=== Testing /stream/:key ==="
+          curl -s -o /dev/null -w "status: %{http_code}, size: %{size_download}\n" \
+            --max-time 60 \
+            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1
+
+          # Test range request
+          echo "=== Testing range request ==="
+          curl -s -o /dev/null -w "status: %{http_code}, size: %{size_download}\n" \
+            -H "Range: bytes=0-4095" \
+            --max-time 60 \
+            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1
+
+          # Save logs for debugging
+          docker logs ptero-test 2>&1 > ptero-sim-logs.txt
+
+      - name: Upload diagnostic report
+        if: always()
+        run: |
+          git config user.name "ci-probe"
+          git config user.email "ci@probe.local"
+          git add ptero-sim-logs.txt 2>/dev/null || true
+          git commit -m "pterodactyl-sim: test logs" || echo "no changes"
+          git fetch origin arena/32caeabc-dumb-broker
+          git rebase origin/arena/32caeabc-dumb-broker || true
+          git push origin arena/32caeabc-dumb-broker || true
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f ptero-test 2>/dev/null || true

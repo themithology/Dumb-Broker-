@@ -1985,24 +1985,34 @@ async function verifyWarpTunnel(proxyHost, proxyPort) {
 // Start wireproxy with the generated config.
 function startWireproxy(wireproxyPath) {
   const dir = warpDir();
-  const configPath = path.join(dir, 'wgcf.conf');
+  // wgcf generate creates "wgcf-profile.conf" (newer versions) or "wgcf.conf" (older).
+  // Check for both, prefer wgcf-profile.conf.
+  let configPath = path.join(dir, 'wgcf-profile.conf');
+  if (!existsSync(configPath)) {
+    configPath = path.join(dir, 'wgcf.conf');
+  }
 
   // Ensure config exists
   if (!existsSync(configPath)) {
-    console.warn(`[warp] wgcf.conf not found — generating...`);
+    console.warn(`[warp] WireGuard config not found — generating...`);
     const gen = wgcf(['generate'], { timeout: 30000 });
     const genOut = (gen.stdout || '').toString() + (gen.stderr || '').toString();
     if (gen.status !== 0) {
       console.warn(`[warp] wgcf generate failed: ${genOut.slice(0, 200)}`);
       return false;
     }
-    // Verify the config file was actually created
-    if (!existsSync(configPath)) {
-      console.warn(`[warp] wgcf generate exited 0 but ${configPath} still missing`);
+    // Check for both possible filenames after generation
+    let newPath = path.join(dir, 'wgcf-profile.conf');
+    if (!existsSync(newPath)) {
+      newPath = path.join(dir, 'wgcf.conf');
+    }
+    if (!existsSync(newPath)) {
+      console.warn(`[warp] wgcf generate exited 0 but config file still missing`);
       console.warn(`[warp] wgcf generate output: ${genOut.slice(0, 200) || '(empty)'}`);
       return false;
     }
-    console.log(`[warp] wgcf.conf generated at ${configPath}`);
+    configPath = newPath;
+    console.log(`[warp] WireGuard config generated at ${configPath}`);
   }
 
   // Add SOCKS5 section to the config if not present
