@@ -138,7 +138,10 @@ test('GET /health returns ok', async (t) => {
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/health`);
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { ok: true });
+  const body = await r.json();
+  assert.equal(body.ok, true);
+  assert.equal(typeof body.version, 'string');
+  assert.equal(typeof body.node, 'string');
 });
 
 test('GET /m/:tmdbId returns normalized movie subtitles', async (t) => {

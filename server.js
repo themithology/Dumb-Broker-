@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
+const VERSION = '1.1.0'; // trailers: /p fix + /t/m + /t/s disambiguation routes
 
 // --------------------------------------------------------------------------
 // Config (all from environment; nothing deployment-specific is hardcoded)
@@ -633,8 +634,19 @@ async function handlePlayer(req, res, u, id, kindFilter) {
     if (!yt) return send(res, 404, { error: 'no trailer available', input_id: id });
     return send(res, 200, playerHtml(yt.key), 'text/html');
   } catch (e) {
-    return send(res, 500, { error: `player lookup failed: ${e.message}`, input_id: id });
+    console.error(`[player] /p/${id} failed:`, e);
+    // Return an HTML error page so the error is visible in browsers/tools.
+    return send(res, 500, `<!doctype html><html><head><meta charset="utf-8"><title>Player Error</title></head>
+<body style="font:14px/1.5 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px">
+<h1>Player Error</h1>
+<pre style="background:#fef2f2;color:#b91c1c;padding:14px;border-radius:8px;overflow:auto">${escapeHtml(`player lookup failed for /p/${id}: ${e.stack || e.message}`)}</pre>
+<p>Input id: <code>${escapeHtml(id)}</code></p>
+</body></html>`, 'text/html');
   }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // --------------------------------------------------------------------------
@@ -853,7 +865,11 @@ h1{margin-bottom:4px}h2{margin-top:28px}a{color:#3b82f6}</style></head><body>
 <pre>GET /m/:id                          movie subtitles  (TMDB id or tt... IMDb id)
 GET /s/:id/:season/:episode         episode subtitles
 GET /t/:id                          trailers list (movie + TV)
+GET /t/m/:id                        trailers list (movie only)
+GET /t/s/:id                        trailers list (series only)
 GET /p/:id                          "just play" trailer player (adaptive, no controls)
+GET /p/m/:id                        player page (movie only)
+GET /p/s/:id                        player page (series only)
 GET /y/:key                         DASH manifest for a YouTube video key</pre>
 <h2>Mute control (from host site)</h2>
 <pre>POST /mute?key=KEY                 mute a stream
@@ -890,7 +906,7 @@ const server = http.createServer(async (req, res) => {
   const p = u.pathname;
 
   try {
-    if (p === '/health' || p === '/healthz') return send(res, 200, { ok: true });
+    if (p === '/health' || p === '/healthz') return send(res, 200, { ok: true, version: VERSION, node: process.version, uptime: process.uptime() });
     if (p === '/' || p === '/help' || p === '/index.html') return send(res, 200, landingHtml(), 'text/html');
 
     if (p === '/d' || p === '/download') return handleProxy(req, res, u);
