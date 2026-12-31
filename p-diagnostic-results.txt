@@ -18,13 +18,9 @@ Provisioning done.
   ✓ Player HTML uses raw <video> tag — correct
 
 --- Step 3: GET /y/dfeUzm6KF4g (DASH MPD manifest) ---
-  status: 502
-  content-type: application/json; charset=utf-8
-FAIL: /y/dfeUzm6KF4g returned 502 despite WARP connected
-  body: {
-  "error": "yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')",
-  "key": "dfeUzm6KF4g"
-}
+  status: 200
+  content-type: application/dash+xml; charset=utf-8
+  ✓ MPD manifest loads
 
 --- Step 4: Verify WARP proxy wiring ---
   YTDLP_PROXY: socks5://127.0.0.1:40000
@@ -54,22 +50,7 @@ FAIL: /y/dfeUzm6KF4g returned 502 despite WARP connected
 === /server stderr (last 2000 chars) ===
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for tiWCNtGDGEY: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for BdJKm16Co6M: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: extracted 4 format(s) (2909ms, code 0)
+[ytdl] android_vr: probe status=206, ok=true
+[probe] cached 0B for https://rr4---sn-vgqskndz.googlevideo.com/videoplayback?expire=1798771223&ei=t70...
 
