@@ -379,20 +379,12 @@ function pickBest(trailers) {
 // YouTube on datacenter IPs (bot-check), which would otherwise cause a black
 // screen. The yt-dlp cache (1h) makes repeated probes cheap.
 async function findPlayableTrailer(trailers) {
+  // With the embed iframe, YouTube's own player handles streaming —
+  // it works from any IP (including datacenter IPs) because the embed
+  // player is designed for embedding on any website. No extraction or
+  // download needed. Just return the first YouTube trailer key.
   const ytTrailers = trailers.filter((t) => t.site === 'youtube' && t.key);
-  for (const t of ytTrailers) {
-    // 1. Try embed-page extraction — URLs may not be IP-bound.
-    const embed = await embedExtract(t.key);
-    if (embed && embed.formats.length > 0) {
-      return t;
-    }
-    // 2. Fall back to yt-dlp download.
-    const result = await ytdlDownload(t.key);
-    if (!result.error && result.path) {
-      return t;
-    }
-  }
-  return null;
+  return ytTrailers[0] || null;
 }
 
 // --------------------------------------------------------------------------
@@ -1132,23 +1124,30 @@ async function handleTrailers(req, res, u, id, kindFilter) {
 function playerHtml(key) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Trailer</title>
 <style>html,body{margin:0;height:100%;background:#000;display:flex;align-items:center;justify-content:center}
-video{max-width:100vw;max-height:100vh;width:auto;height:auto}</style></head>
-<body><video id="v" autoplay playsinline></video>
+iframe{max-width:100vw;max-height:100vh;width:auto;height:auto;border:0}</style></head>
+<body>
+<iframe id="v" src="https://www.youtube.com/embed/${key}?autoplay=1&mute=1&playsinline=1&enablejsapi=1"
+  frameborder="0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
 <script>
   var KEY = ${JSON.stringify(key)};
-  var video = document.getElementById('v');
-  video.src = '/stream/' + KEY;
-  video.load();
-  // No quality control — single MP4 stream, browser handles it natively.
-  // Mute is controlled by the host site via POST /mute or POST /unmute;
-  // we poll /state and apply it. Start muted so autoplay is allowed.
+  var iframe = document.getElementById('v');
+  // Mute control via the iframe's built-in postMessage API (enablejsapi=1).
+  // This is NOT the IFrame Player API (YT.Player JS class) — it's the
+  // iframe's native messaging, which works without loading any JS library.
+  // The host site controls mute via POST /mute or POST /unmute; we poll
+  // /state and send mute/unmute commands through postMessage.
+  function sendCmd(func) {
+    try {
+      iframe.contentWindow.postMessage(JSON.stringify({event:'command', func:func, args:[]}), '*');
+    } catch(e) {}
+  }
   function applyMute(){
     fetch('/state?key=' + encodeURIComponent(KEY))
       .then(function(r){return r.json();})
-      .then(function(d){ video.muted = !!d.muted; })
+      .then(function(d){ sendCmd(d.muted ? 'mute' : 'unmute'); })
       .catch(function(){});
   }
-  video.muted = true;
+  // Start muted so autoplay is allowed. Re-apply every second.
   applyMute();
   setInterval(applyMute, 1000);
 </script></body></html>`;

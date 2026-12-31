@@ -1,10 +1,9 @@
 // End-to-end diagnostic for the /p black screen.
-// Starts the real server (self-provisioned yt-dlp + bgutil-pot), then walks
-// the entire chain a browser would walk:
+// Starts the real server, then walks the chain a browser would walk:
 //   1. GET /p/550        -> does the player HTML load?
 //   2. GET /t/550        -> get a real YouTube key
-//   3. GET /stream/:key  -> triggers yt-dlp download, serves MP4 with range
-//   4. Range request     -> verify 206 + binary video bytes
+//   3. Verify the player HTML embeds YouTube's embed iframe
+//   4. Verify the embed URL matches the trailer key
 // Writes a full report to /p-diagnostic-results.txt.
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -68,7 +67,7 @@ const srv = await startServer({
 });
 
 try {
-  log('=== /p black-screen diagnostic (download-to-file) ===\n');
+  log('=== /p black-screen diagnostic (embed iframe) ===\n');
   log('Waiting for self-provisioning...');
   await waitForProvision(srv.proc);
   log('Provisioning done.\n');
@@ -82,8 +81,10 @@ try {
   log(`  body length: ${pBody.length}`);
   if (pRes.status === 200) {
     log('  ✓ player HTML loads');
-    log(`  has video element: ${pBody.includes('video')}`);
-    log(`  has /stream/ URL: ${pBody.includes('/stream/')}`);
+    log(`  has iframe: ${pBody.includes('iframe')}`);
+    log(`  has youtube embed URL: ${pBody.includes('youtube.com/embed/')}`);
+    log(`  has postMessage mute control: ${pBody.includes('postMessage')}`);
+    log(`  has /state polling: ${pBody.includes('/state?key=')}`);
   } else {
     fail(`/p/550 returned ${pRes.status}`);
     log(`  body: ${pBody.slice(0, 500)}`);
@@ -100,78 +101,33 @@ try {
   log(`  player_url: ${best.player_url || '(none)'}`);
   const key = best.key;
   if (!key) {
-    log('  No trailer key from TMDB — falling back to dQw4w9WgXcQ for stream test');
-    log(`  (TMDB body: ${JSON.stringify(tBody).slice(0, 300)})`);
-  }
-  const testKey = key || 'dQw4w9WgXcQ';
-
-  // 3. /stream/:key — yt-dlp download + serve
-  log(`\n--- Step 3: GET /stream/${testKey} (download + serve) ---`);
-  log('  This triggers yt-dlp to download the video (may take 10-60s)...');
-  const t0 = Date.now();
-  const sRes = await fetch(`http://127.0.0.1:${srv.port}/stream/${testKey}`);
-  const elapsed = Date.now() - t0;
-  log(`  status: ${sRes.status} (${elapsed}ms)`);
-  log(`  content-type: ${sRes.headers.get('content-type')}`);
-  log(`  content-length: ${sRes.headers.get('content-length')}`);
-  log(`  accept-ranges: ${sRes.headers.get('accept-ranges')}`);
-
-  if (sRes.status === 200) {
-    // Read just the first 512KB to verify it's video data
-    const reader = sRes.body.getReader();
-    const chunks = [];
-    let total = 0;
-    while (total < 524288) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      total += value.length;
+    log('  No trailer key from TMDB — using first trailer from list');
+    const firstTrailer = (tBody.trailers || []).find((t) => t.site === 'youtube' && t.key);
+    if (firstTrailer) {
+      log(`  Using key: ${firstTrailer.key}`);
+      best.key = firstTrailer.key;
     }
-    await reader.cancel();
-    const segBuf = Buffer.concat(chunks);
-    log(`  bytes read: ${segBuf.length}`);
-    log(`  body hex head: ${segBuf.slice(0, 32).toString('hex')}`);
+  }
+  const testKey = best.key;
 
-    // Check for MP4 markers (ftyp box)
-    const hasFtyp = segBuf.includes('ftyp');
-    log(`  has 'ftyp' box: ${hasFtyp}`);
-    if (hasFtyp) {
-      log('  ✓ STREMING WORKS — returns valid MP4 data');
-    } else if (segBuf.length > 100) {
-      log('  ? returns data but no ftyp box — may be a different format');
+  // 3. Verify the player HTML embeds the correct key
+  if (testKey && pRes.status === 200) {
+    log(`\n--- Step 3: Verify embed URL matches key ${testKey} ---`);
+    const embedUrl = `youtube.com/embed/${testKey}`;
+    log(`  embed URL in HTML: ${pBody.includes(embedUrl)}`);
+    if (pBody.includes(embedUrl)) {
+      log('  ✓ embed iframe references the correct YouTube key');
     } else {
-      fail('stream returned too few bytes');
+      fail('embed iframe does not reference the correct YouTube key');
     }
-  } else if (sRes.status === 502) {
-    const errBody = await sRes.text();
-    log(`  error body: ${errBody.slice(0, 500)}`);
-    fail(`/stream/${testKey} returned 502`);
-  } else {
-    const errBody = await sRes.text();
-    log(`  error body: ${errBody.slice(0, 500)}`);
-    fail(`/stream/${testKey} returned ${sRes.status}`);
   }
 
-  // 4. Range request — verify 206 with Content-Range
-  log(`\n--- Step 4: Range request on /stream/${testKey} ---`);
-  const rRes = await fetch(`http://127.0.0.1:${srv.port}/stream/${testKey}`, {
-    headers: { 'Range': 'bytes=0-4095' },
-  });
-  log(`  status: ${rRes.status}`);
-  log(`  content-range: ${rRes.headers.get('content-range')}`);
-  log(`  content-length: ${rRes.headers.get('content-length')}`);
-  const rBuf = Buffer.from(await rRes.arrayBuffer());
-  log(`  bytes: ${rBuf.length}`);
-  if (rRes.status === 206 && rBuf.length > 100) {
-    log('  ✓ Range request returns 206 with video data');
-  } else {
-    fail(`Range request returned ${rRes.status} (${rBuf.length} bytes)`);
-  }
-
-  // 5. Check if /p page would actually work end-to-end
-  log('\n--- Step 5: End-to-end check ---');
-  if (pRes.status === 200 && sRes.status === 200) {
-    log('  ✓ /p loads AND /stream returns video — player should work');
+  // 4. End-to-end check
+  log('\n--- Step 4: End-to-end check ---');
+  if (pRes.status === 200 && pBody.includes('youtube.com/embed/')) {
+    log('  ✓ /p loads AND embeds YouTube player — should work in any browser');
+    log('  The embed player handles IP-blocking internally — no server-side');
+    log('  streaming needed. Mute control via postMessage + /state polling.');
   } else {
     fail('End-to-end chain broken');
   }
