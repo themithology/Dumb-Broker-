@@ -50,3 +50,14 @@ jobs:
             exit 1
           fi
           echo "Zip structure OK: all files at root"
+
+  # Probe YouTube InnerTube API: which client returns playable adaptive formats?
+  yt-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe YouTube InnerTube clients
+        run: node test/probe-yt.mjs
