@@ -457,8 +457,9 @@ async function ytdlExtract(key) {
   if (cached !== undefined) return cached;
 
   // Try each player client in the ladder. The first one that returns
-  // playable formats wins. This is the #1 free fix for YouTube's bot-check
-  // on datacenter IPs — different clients are bot-gated differently.
+  // playable formats AND whose segment URLs actually work (200/206) wins.
+  // Some clients extract format URLs that 403 at the segment level — the
+  // format URLs are signed for that client but need more than just a UA.
   let lastError = '';
   for (const client of YT_CLIENT_LADDER) {
     const { stdout, stderr, code } = await runYtDlp(key, client);
@@ -480,11 +481,30 @@ async function ytdlExtract(key) {
         return true;
       });
       if (formats.length > 0) {
-        const out = { formats, error: null, client };
-        YT_CACHE.set(cacheKey, out);
-        return out;
+        // Validate: fetch a small range from the first format URL to confirm
+        // segments actually work for this client. Some clients return format
+        // URLs that 403 at the segment level despite extracting successfully.
+        const probeUrl = formats[0].url;
+        const probeUA = YT_CLIENT_UA[client] || UA;
+        let probeOk = false;
+        try {
+          const probeRes = await fetch(probeUrl, {
+            headers: { 'User-Agent': probeUA, Range: 'bytes=0-1023' },
+            signal: AbortSignal.timeout(10000),
+          });
+          probeOk = probeRes.ok || probeRes.status === 206;
+        } catch {
+          probeOk = false;
+        }
+        if (probeOk) {
+          const out = { formats, error: null, client };
+          YT_CACHE.set(cacheKey, out);
+          return out;
+        }
+        lastError = `yt-dlp (${client}) format URLs 403 at segment level`;
+      } else {
+        lastError = `yt-dlp (${client}) returned no playable formats`;
       }
-      lastError = `yt-dlp (${client}) returned no playable formats`;
     } catch (e) {
       lastError = `yt-dlp (${client}) JSON parse error: ${e.message}`;
     }
