@@ -30,7 +30,8 @@ jobs:
           UPSTREAM_BASE: https://opensubtitles-v3.strem.io,https://subtitles.website/stremio
         run: node test/live.mjs
 
-  # Live trailer streaming test: real yt-dlp + real TMDB, builds a DASH manifest.
+  # Live trailer streaming test: real yt-dlp + bgutil sidecar + real TMDB.
+  # The bgutil sidecar mints PO tokens to pass YouTube's bot-attestation wall.
   trailer-live:
     runs-on: ubuntu-latest
     permissions:
@@ -40,12 +41,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install yt-dlp
+      - name: Install yt-dlp + bgutil plugin
         run: |
-          pip install --quiet yt-dlp
+          pip install --quiet yt-dlp bgutil-ytdlp-pot-provider
           yt-dlp --version
+          yt-dlp --help 2>&1 | grep -q youtubepot-bgutilhttp && echo "bgutil plugin installed" || echo "WARNING: bgutil plugin not detected"
+      - name: Start bgutil PO-token sidecar
+        run: |
+          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
+          # wait for the sidecar to be ready
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4416/ping >/dev/null 2>&1; then
+              echo "bgutil sidecar ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "bgutil sidecar did not become ready"
+          docker logs bgutil
+          exit 1
       - name: Run live trailer streaming test
+        env:
+          POT_PROVIDER_URL: http://127.0.0.1:4416
         run: node test/live-trailer.mjs
+      - name: Stop sidecar
+        if: always()
+        run: docker stop bgutil || true
       - name: Commit test results
         if: always()
         run: |

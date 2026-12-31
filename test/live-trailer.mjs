@@ -87,7 +87,7 @@ const summary = failures > 0
 console.log('\n' + summary);
 
 // Write results to a file so CI can commit it for reading (gh run --log is flaky).
-writeFileSync('trailer-live-results.txt', summary + '\n\n--- checks ---\n' + results.join('\n') + '\n\n--- server stderr ---\n' + serverStderr.slice(-3000) + '\n');
+writeFileSync('trailer-live-results.txt', summary + '\n\n--- config ---\nPOT_PROVIDER_URL=' + (process.env.POT_PROVIDER_URL || '(empty)') + '\n\n--- checks ---\n' + results.join('\n') + '\n\n--- server stderr ---\n' + serverStderr.slice(-3000) + '\n');
 
 if (failures > 0) {
   process.exit(1);
