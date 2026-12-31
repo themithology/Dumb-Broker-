@@ -4,28 +4,71 @@ Waiting for self-provisioning...
 Provisioning done.
 
 --- Step 1: GET /p/550 (player HTML) ---
-  status: 200
+  status: 500
   content-type: text/html; charset=utf-8
-  body length: 1071
-  ✓ player HTML loads
+  body length: 459
+FAIL: /p/550 returned 500
+  body: <!doctype html><html><head><meta charset="utf-8"><title>Player Error</title></head>
+<body style="font:14px/1.5 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px">
+<h1>Player Error</h1>
+<pre style="background:#fef2f2;color:#b91c1c;padding:14px;border-radius:8px;overflow:auto">No playable trailer found for /p/550. All YouTube trailers were IP-blocked or unavailable (yt-dlp bot-check).</pre>
+<p>Input id: <code>550</code></p>
+</body></html>
 
 --- Step 2: GET /t/550 (trailer list) ---
   status: 200
-  best key: dfeUzm6KF4g
+  best key: (none)
   stream_url: (none)
   player_url: (none)
+  No trailer key from TMDB — falling back to dQw4w9WgXcQ for MPD/segment test
+  (TMDB body: {"input_id":"550","kind_filter":"all","count":4,"best":null,"stream_url":null,"player_url":"http://127.0.0.1:4130/p/550","trailers":[{"id":"64fb16fbdb4ed610343d72c3","site":"youtube","type":"Trailer","name":"20th Anniversary Trailer","key":"dfeUzm6KF4g","size":1080,"official":true,"published_at":"20)
 
---- Step 3: GET /y/dfeUzm6KF4g (DASH MPD) ---
-  status: 502
-  content-type: application/json; charset=utf-8
-  body length: 474
-FAIL: /y/dfeUzm6KF4g returned 502
-  body: {
-  "error": "yt-dlp exited 1: ERROR: [youtube] dfeUzm6KF4g: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies\n",
-  "key": "dfeUzm6KF4g"
-}
+--- Step 3: GET /y/dQw4w9WgXcQ (DASH MPD) ---
+  status: 200
+  content-type: application/dash+xml; charset=utf-8
+  body length: 13492
+  ✓ MPD returned
+  has <MPD: true
+  has Representation: true
+  has proxied /y?u=: true
+  has m3u8 (BAD): false
+  has hls_playlist (BAD): false
+
+  BaseURL count: 8
+  [0] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D313%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fwebm%26rqh%3D1%26gir%3Dyes%26clen%3D358608461%26dur%3D213.040%26lmt%3D1766963492248817%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRgIhAOZJ-_yqhX_aV0xYG6-Ytro_SCoqwVVObpr_QghZcEqsAiEA0uIgpUhzrAeqZvlqOThUxIK8GTq2S9xO-jIQHD7FSxE%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [1] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D401%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26gir%3Dyes%26clen%3D240334643%26dur%3D213.040%26lmt%3D1766961226342025%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIhAIDjPA140srxakqA0TNwTvikt9R01-4iWxsiUmEJS4urAiAMMHSwllu-a7JpJrkFqam9hBL9ELQMVIZ2NQLDU7sluw%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [2] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D271%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fwebm%26rqh%3D1%26gir%3Dyes%26clen%3D151103346%26dur%3D213.040%26lmt%3D1766962756705951%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRgIhAOPJoWQ41lokGSzAgSUA8T_QMDF-dH2Pb6L2LAJQdVtbAiEAgnIC1ACYC9o7M9wcgWbCekwBgXndrrvm6lV7TuF0Lyg%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [3] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D400%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26gir%3Dyes%26clen%3D122168277%26dur%3D213.040%26lmt%3D1766961246255689%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIhAMfXZYSypLvN0D5IzY3RmqGnXqrnkQRQDr9TW-s6QM4lAiAvGAwUxSGxlpTyQZVsqrq7QmUmmdW0V6hqRHDIWTb7OA%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [4] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D137%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26gir%3Dyes%26clen%3D80911999%26dur%3D213.040%26lmt%3D1766957926174250%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRAIgWqYRnYmsJ31TplyCs-BfQk2vjjNTVzeDdTcjOplN7igCIGNfEQXtgWGLKDRhht6V-4m8OGwk1-tFOo0VTNaymglI%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [5] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D248%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fwebm%26rqh%3D1%26gir%3Dyes%26clen%3D30846580%26dur%3D213.040%26lmt%3D1766963494258902%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIhANbln-uUPeyVcxfVICIMHXeEr0cXLwkHNh2FGY5-0hFkAiBXutlUYZIAMJO7jeCH-hjGkt3u_GmH3yxa2y_w7lvezw%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [6] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D140%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Daudio%252Fmp4%26rqh%3D1%26gir%3Dyes%26clen%3D3449447%26dur%3D213.089%26lmt%3D1766955925572207%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIgHwW4KchvqVO-zW6v2Cc_jHRYqu2Ei2J1Bs-ssVp2lb4CIQC48DDFPHSmvqOfd5E97bl_swwJQ_GYO8YfHcyTf4UqkQ%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+  [7] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr5---sn-ojn4v5-5p.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798759461%26ei%3DxY82a4e9EcjtsfIP4Zez2Qg%26ip%3D3.42.157.20%26id%3Do-AMrGQ0sbaD3TBn_mb5JbopY2ssL4Fj87owm2j6oUih0R%26itag%3D251%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1222%26met%3D1798737861%252C%26mh%3D7c%26mm%3D18%252C29%26mn%3Dsn-ojn4v5-5p%252Csn-qja5mc-5w%26ms%3Daub%252Crdu%26mv%3Dm%26mvi%3D5%26pl%3D20%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D1219875%26bui%3DAZIlyCiw6_yrVSpcqz7A30mOggsESwCSnKI6_vayOQqAraT525BQz3t7tsPRlBBVv6_9k4H5MjjWy8UR%26spc%3DnfZ8Zqc4aRiafLDUFMdPeOqBIV4NNFiO9k0N5PFUfD0HH31eNs3ZmObhURa_TKBjpnh0Ghw%26vprv%3D1%26svpuc%3D1%26mime%3Daudio%252Fwebm%26rqh%3D1%26gir%3Dyes%26clen%3D3433755%26dur%3D213.061%26lmt%3D1766955883819090%26mt%3D1798737481%26fvip%3D1%26epbp%3D1%26keepalive%3Dyes%26fexp%3D51565115%252C52227522%26c%3DVISIONOS%26txp%3D5532534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Cgir%252Cclen%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIgQCJ_oJ4NEfwzsBR5y24nYcCD-T5Xk5zIXB43g59ZMA8CIQCiWivop5cBQr1DkZRxlpYzyOnvq8nETp4CT_X6syI2JA%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRQIhAJovBDNb-Do7MVoiNJ3WPM3JCB_hW7IxbtgZeVu_yKaDAiBhz_ddsD8vjHbViba5CjFyN0Zbytk9OSk2i9VR-42SYA%253D%253D
+
+  non-https count: 8 (expected http in CI local test)
+
+--- Step 4: GET /y?u= (first segment through proxy) ---
+  upstream URL: https://rr5---sn-ojn4v5-5p.googlevideo.com/videoplayback?expire=1798759461&ei=xY82a4e9EcjtsfIP4Zez2Qg&ip=3.42.157.20&id=...
+  proxy status: 206
+  proxy content-type: video/webm
+  proxy content-length: 4096
+  body bytes: 4096
+  body hex head: 1a45dfa39f4286810142f7810142f2810442f381084282847765626d42878104
+  body as text head: Eߣ�B��B��B�B�B��webmB��B��S�g_� M�t�M��S��I�fS��/M��S��T�kS��jM��S��S�kS���I�f�*ױ�B@D��HP M��google
+  ✓ segment returns binary data
+  has 'moof' box: false
+  has 'ftyp' box: false
+  has 'mdat' box: false
 
 --- Step 5: MPD structure validation ---
+  ✓ has xmlns
+  ✓ has <Period>
+  ✓ has AdaptationSet
+  ✓ has SegmentBase
+  ✓ has Initialization range
+FAIL: missing has bandwidth attribute
+  ✓ has codecs attribute
+  ✓ video AdaptationSet present
+  ✓ audio AdaptationSet present
 
 === /server stderr (last 2000 chars) ===
 
