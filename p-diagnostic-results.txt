@@ -53,7 +53,7 @@ Provisioning done.
     6. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
-arp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect
+ll cloudflare-warp (or download .deb from pkg.cloudflareclient.com)
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
