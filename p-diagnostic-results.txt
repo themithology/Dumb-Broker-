@@ -21,14 +21,13 @@ Provisioning done.
   ✓ Player HTML uses raw <video> tag — correct
 
 --- Step 3: GET /stream/dfeUzm6KF4g (MP4 via yt-dlp through WARP) ---
-  status: 200
-  content-type: video/mp4
-  ✓ MP4 stream serves successfully
-  content-length: 1930045
-  accept-ranges: bytes
-  range request: status=206, bytes=4096
-  content-range: bytes 0-4095/1930045
-  ✓ Range request returns data — LIVE STREAMING VERIFIED!
+  status: 502
+  content-type: application/json; charset=utf-8
+FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
+  body: {
+  "error": "ERROR: unable to download video data: HTTP Error 403: Forbidden\n",
+  "key": "dfeUzm6KF4g"
+}
 
 --- Step 4: Verify WARP/wireproxy proxy wiring ---
   YTDLP_PROXY: socks5://127.0.0.1:40000
@@ -65,10 +64,10 @@ Provisioning done.
 === /server stderr (last 2000 chars) ===
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: extracted 4 format(s) (2702ms, code 0)
+[ytdl] android_vr: extracted 4 format(s) (2975ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
 [stream] embed download failed for dfeUzm6KF4g: embed extraction failed
 [dl] downloading dfeUzm6KF4g via default...
-[dl] dfeUzm6KF4g downloaded: 1930045B via default
-[stream] embed download failed for dfeUzm6KF4g: embed extraction failed
+[dl] dfeUzm6KF4g via default failed (code 1): ERROR: unable to download video data: HTTP Error 403: Forbidden
+
 
