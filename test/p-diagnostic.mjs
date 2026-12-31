@@ -167,23 +167,29 @@ try {
       log(`  body as text head: ${segBuf.slice(0, 120).toString('utf8')}`);
 
       // 4b. Direct fetch comparison — bypass the proxy, hit YouTube directly
-      // with the same headers the proxy uses. This isolates whether the proxy
-      // itself is the problem or the URL/headers are.
-      log(`\n--- Step 4b: Direct fetch (bypass proxy, same URL + Range: bytes=0-4095) ---`);
-      const directRes = await fetch(decoded, {
+      // with the same headers the proxy uses. Tests both small and large Range
+      // to confirm that Range size is the 403 trigger.
+      log(`\n--- Step 4b: Direct fetch (bypass proxy) ---`);
+      // Small range (4KB) — what the proxy used before the fix
+      const directSmall = await fetch(decoded, {
         headers: { 'Range': 'bytes=0-4095' },
         signal: AbortSignal.timeout(10000),
       });
-      const directBuf = Buffer.from(await directRes.arrayBuffer());
-      log(`  direct status: ${directRes.status}`);
-      log(`  direct body bytes: ${directBuf.length}`);
-      log(`  direct body head: ${directBuf.slice(0, 120).toString('utf8')}`);
-      if (directRes.status === 206 && directBuf.length > 100) {
-        log('  ✓ DIRECT fetch works — proxy is the problem');
-      } else if (directRes.status === 403) {
-        log('  ✗ DIRECT fetch also 403 — URL/Range is the problem, not the proxy');
+      const smallBuf = Buffer.from(await directSmall.arrayBuffer());
+      log(`  small Range (bytes=0-4095): status=${directSmall.status}, bytes=${smallBuf.length}`);
+      // Large range (1MB) — what the probe uses
+      const directLarge = await fetch(decoded, {
+        headers: { 'Range': 'bytes=0-1048575' },
+        signal: AbortSignal.timeout(10000),
+      });
+      const largeBuf = Buffer.from(await directLarge.arrayBuffer());
+      log(`  large Range (bytes=0-1048575): status=${directLarge.status}, bytes=${largeBuf.length}`);
+      if (directSmall.status === 403 && directLarge.status === 206) {
+        log('  ✓ CONFIRMED: small Range → 403, large Range → 206 (Range size is the trigger)');
+      } else if (directLarge.status === 206 && largeBuf.length > 100) {
+        log('  ✓ large Range works — proxy fix (always fetch 1MB) should resolve it');
       } else {
-        log(`  ? DIRECT fetch returned ${directRes.status} — unclear`);
+        log(`  ? unexpected: small=${directSmall.status}, large=${directLarge.status}`);
       }
 
       // Check if it's HTML (error page) vs binary video

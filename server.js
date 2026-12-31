@@ -653,6 +653,12 @@ async function handleManifest(req, res, u, key) {
 
 // SSRF-guarded segment proxy for YouTube/Google hosts. Forwards Range headers
 // so the browser can do byte-range segment requests.
+//
+// KEY: YouTube rejects small Range requests (e.g. bytes=0-4095) with 403 on
+// datacenter IPs for VIP/fvip format URLs, but accepts large ones (1MB).
+// The probe (probeInitLen) uses bytes=0-1048575 and gets 206. So the proxy
+// always fetches with a large Range, then slices the response to match the
+// client's requested range.
 async function handleSegment(req, res, u) {
   const target = u.searchParams.get('u');
   if (!target) return send(res, 400, { error: 'missing ?u=' });
@@ -667,24 +673,57 @@ async function handleSegment(req, res, u) {
   if (!YT_HOST_RE.test(t.hostname.toLowerCase())) return send(res, 403, { error: 'blocked host' });
 
   try {
-    // The probe (probeInitLen) fetches format URLs with just the default UA
-    // and gets 206. But sending the client-specific UA (or Origin/Referer)
-    // triggers a 403 — YouTube rejects those header combos on datacenter IPs.
-    // So the proxy must use the same minimal headers as the probe.
-    const h = { 'User-Agent': UA };
-    if (req.headers.range) h.Range = req.headers.range;
+    // Parse the client's requested range.
+    const clientRange = req.headers.range;
+    let start = 0, end = -1;
+    if (clientRange) {
+      const m = /bytes=(\d+)-(\d*)/.exec(clientRange);
+      if (m) {
+        start = parseInt(m[1], 10);
+        end = m[2] ? parseInt(m[2], 10) : -1;
+      }
+    }
+    // Always fetch with a large Range (1MB) — YouTube rejects small ranges
+    // on datacenter IPs. The probe uses the same 1MB range and succeeds.
+    const h = { 'User-Agent': UA, Range: 'bytes=0-1048575' };
     const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
     if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
+
+    // Read the full response buffer.
+    const fullBuf = Buffer.from(await sub.arrayBuffer());
+
+    // Slice to the client's requested range. If the client asked for a range
+    // beyond what we fetched, return what we have (206 with correct range).
+    let outBuf = fullBuf;
+    let respStatus = sub.status;
+    let respRange = null;
+    if (clientRange && start > 0) {
+      if (start >= fullBuf.length) {
+        // Requested range beyond fetched data — return 416.
+        return send(res, 416, { error: 'range not satisfiable' });
+      }
+      const sliceEnd = end > 0 && end < fullBuf.length ? end : fullBuf.length - 1;
+      outBuf = fullBuf.slice(start, sliceEnd + 1);
+      respStatus = 206;
+      respRange = `bytes ${start}-${sliceEnd}/${fullBuf.length}`;
+    } else if (clientRange) {
+      // bytes=0-N: slice if N < fetched length.
+      const sliceEnd = end > 0 && end < fullBuf.length ? end : fullBuf.length - 1;
+      outBuf = fullBuf.slice(0, sliceEnd + 1);
+      respStatus = 206;
+      respRange = `bytes 0-${sliceEnd}/${fullBuf.length}`;
+    }
+
     const headers = {
       'Content-Type': sub.headers.get('content-type') || 'application/octet-stream',
       'Accept-Ranges': 'bytes',
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'public, max-age=3600',
+      'Content-Length': String(outBuf.length),
     };
-    const cl = sub.headers.get('content-length');
-    if (cl) headers['Content-Length'] = cl;
-    res.writeHead(sub.status, headers);
-    for await (const chunk of sub.body) res.write(chunk);
+    if (respRange) headers['Content-Range'] = respRange;
+    res.writeHead(respStatus, headers);
+    res.write(outBuf);
     res.end();
   } catch (e) {
     return send(res, 502, { error: `proxy failed: ${e.message}` });
