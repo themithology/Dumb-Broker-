@@ -1,4 +1,4 @@
-=== /p black-screen diagnostic ===
+=== /p black-screen diagnostic (download-to-file) ===
 
 Waiting for self-provisioning...
 Provisioning done.
@@ -20,60 +20,37 @@ FAIL: /p/550 returned 500
   best key: (none)
   stream_url: (none)
   player_url: (none)
-  No trailer key from TMDB — falling back to dQw4w9WgXcQ for MPD/segment test
+  No trailer key from TMDB — falling back to dQw4w9WgXcQ for stream test
   (TMDB body: {"input_id":"550","kind_filter":"all","count":4,"best":null,"stream_url":null,"player_url":"http://127.0.0.1:4130/p/550","trailers":[{"id":"64fb16fbdb4ed610343d72c3","site":"youtube","type":"Trailer","name":"20th Anniversary Trailer","key":"dfeUzm6KF4g","size":1080,"official":true,"published_at":"20)
 
---- Step 3: GET /y/dQw4w9WgXcQ (DASH MPD) ---
-  status: 200
-  content-type: application/dash+xml; charset=utf-8
-  body length: 3897
-  ✓ MPD returned
-  has <MPD: true
-  has Representation: true
-  has proxied /y?u=: true
-  has m3u8 (BAD): false
-  has hls_playlist (BAD): false
-  player client used: android_vr
+--- Step 3: GET /stream/dQw4w9WgXcQ (download + serve) ---
+  This triggers yt-dlp to download the video (may take 10-60s)...
+  status: 500 (969ms)
+  content-type: application/json; charset=utf-8
+  content-length: null
+  accept-ranges: null
+  error body: {
+  "error": "stream failed: code is not defined",
+  "key": "dQw4w9WgXcQ"
+}
+FAIL: /stream/dQw4w9WgXcQ returned 500
 
-  BaseURL count: 2
-  [0] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr3---sn-nx5e6nle.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798765042%26ei%3DkqU2a_DIBIzNsfIPjZ6E2Qk%26ip%3D48.200.106.116%26id%3Do-AMegC9Sldc3Bg1fL60pQIWwGHQ7gZDSRDiRH6scS5mGb%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1254%26met%3D1798743442%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-nx5e6nle%252Csn-ojn4v5-5p%26ms%3Daub%252Conr%26mv%3Du%26mvi%3D3%26pl%3D16%26rms%3Daub%252Caub%26pcm2%3Dno%26bui%3DAZIlyCjsW0vuii0pCgW-POLsMtZm-Qw_HMdrBNWO5YM0idigKwaggOHpDfJQedRu4ngaL6Jwwcg0gKIk%26spc%3DnfZ8Zg8qrWqw1n128eASCRJjkeQyS5MGfe5Nbf7o8oXfAjNUntQw_LQmEw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798743279%26fvip%3D5%26epbp%3D1%26fexp%3D51565115%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIgUlxJwMfZrqSxsxoAwnpeXCdZN6P6jPGlTtKP-28heZICIQCSvjbP1fqV8-j9QQRl4VGPObQSJxxtrhCgWh7ekrLi1Q%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%26lsig%3DAPaTxxMwRAIgRwtqZ-kHn_jCOc8vVlUH_M9ssnyXlJK-5_z44caLRwgCIAhiVGQgaB5UAvUIfbPYE4dMLadEwZiaxSQF8XED6a95&ua=com.google.android.apps.youtube.vr.oculus%2F1.61.44%20(Linux%3B%20U%3B%20Android%2012%3B%20eureka-user%20Build%2FSQ3A.220605.009.A1)%20gzip&origin=https%3A%2F%2Fwww.youtube.com&referer=https%3A%2F%2Fwww.youtube.com%2F
-  [1] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr3---sn-nx5e6nle.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798765042%26ei%3DkqU2a_DIBIzNsfIPjZ6E2Qk%26ip%3D48.200.106.116%26id%3Do-AMegC9Sldc3Bg1fL60pQIWwGHQ7gZDSRDiRH6scS5mGb%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1254%26met%3D1798743442%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-nx5e6nle%252Csn-ojn4v5-5p%26ms%3Daub%252Conr%26mv%3Du%26mvi%3D3%26pl%3D16%26rms%3Daub%252Caub%26pcm2%3Dno%26bui%3DAZIlyCjsW0vuii0pCgW-POLsMtZm-Qw_HMdrBNWO5YM0idigKwaggOHpDfJQedRu4ngaL6Jwwcg0gKIk%26spc%3DnfZ8Zg8qrWqw1n128eASCRJjkeQyS5MGfe5Nbf7o8oXfAjNUntQw_LQmEw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798743279%26fvip%3D5%26epbp%3D1%26fexp%3D51565115%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIgUlxJwMfZrqSxsxoAwnpeXCdZN6P6jPGlTtKP-28heZICIQCSvjbP1fqV8-j9QQRl4VGPObQSJxxtrhCgWh7ekrLi1Q%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%26lsig%3DAPaTxxMwRAIgRwtqZ-kHn_jCOc8vVlUH_M9ssnyXlJK-5_z44caLRwgCIAhiVGQgaB5UAvUIfbPYE4dMLadEwZiaxSQF8XED6a95&ua=com.google.android.apps.youtube.vr.oculus%2F1.61.44%20(Linux%3B%20U%3B%20Android%2012%3B%20eureka-user%20Build%2FSQ3A.220605.009.A1)%20gzip&origin=https%3A%2F%2Fwww.youtube.com&referer=https%3A%2F%2Fwww.youtube.com%2F
+--- Step 4: Range request on /stream/dQw4w9WgXcQ ---
+  status: 500
+  content-range: null
+  content-length: null
+  bytes: 75
+FAIL: Range request returned 500 (75 bytes)
 
-  non-https count: 2 (expected http in CI local test)
-
---- Step 4: GET /y?u= (first segment through proxy) ---
-  upstream URL: https://rr3---sn-nx5e6nle.googlevideo.com/videoplayback?expire=1798765042&ei=kqU2a_DIBIzNsfIPjZ6E2Qk&ip=48.200.106.116&i...
-  UA param: com.google.android.apps.youtube.vr.oculus/1.61.44 (Linux; U;...
-  Origin param: https://www.youtube.com
-  Referer param: https://www.youtube.com/
-  proxy status: 206
-  proxy content-type: application/octet-stream
-  proxy content-length: 0
-  body bytes: 0
-  body hex head: 
-  body as text head: 
-
---- Step 4b: Direct fetch (bypass proxy) ---
-  [1] small Range, no UA:       status=403, bytes=0
-  [2] large Range, no UA:       status=403, bytes=0
-  [3] large Range, with UA:     status=403, bytes=0
-  [4] no Range, with UA:        status=403, bytes=0
-  ? All direct fetches failed — URL may be IP-bound or stale
-FAIL: segment too small (0 bytes)
-
---- Step 5: MPD structure validation ---
-  ✓ has xmlns
-  ✓ has <Period>
-  ✓ has AdaptationSet
-  ✓ has SegmentBase
-  ✓ has Initialization range
-  ✓ has bandwidth attribute
-  ✓ has codecs attribute
-  ✓ video AdaptationSet present
-  ✓ audio AdaptationSet present
+--- Step 5: End-to-end check ---
+FAIL: End-to-end chain broken
 
 === /server stderr (last 2000 chars) ===
- of null (reading 'formats')
+parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
@@ -89,10 +66,6 @@ FAIL: segment too small (0 bytes)
 [ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: extracted 5 format(s) (2488ms, code 0)
-[ytdl] android_vr: probe status=206, ok=true
-[probe] cached 0B for https://rr3---sn-nx5e6nle.googlevideo.com/videoplayback?expire=1798765042&ei=kqU...
-[seg] cache check: target=https://rr3---sn-nx5e6nle.googlevideo.com/videoplayback?expire=1798765042&ei=kqU... cached=0B cacheSize=1
+[dl] downloading dQw4w9WgXcQ via android_vr...
+[dl] downloading dQw4w9WgXcQ via android_vr...
 
