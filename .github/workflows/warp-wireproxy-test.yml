@@ -53,9 +53,6 @@ jobs:
           #   5. yt-dlp routes through it for /stream/:key
           echo "=== Running full streaming diagnostic (server auto-provisions WARP) ==="
           node test/p-diagnostic.mjs
-        env:
-          YTDLP_PROXY: socks5://127.0.0.1:40000
-        run: node test/p-diagnostic.mjs
 
       - name: Upload diagnostic report
         if: always()
