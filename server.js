@@ -21,7 +21,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { spawn, spawnSync } from 'node:child_process';
 import { URL } from 'node:url';
-import { createWriteStream, createReadStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync, openSync, readSync, closeSync, statSync } from 'node:fs';
+import { createWriteStream, createReadStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync, openSync, readSync, closeSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -583,7 +583,11 @@ async function embedExtract(key) {
 // with --impersonate chrome, which has a real Chrome TLS fingerprint — this
 // is what allows it to download from YouTube on datacenter IPs where Node.js
 // fetch (with its detectable TLS fingerprint) gets 206 with an empty body.
-const DOWNLOAD_CACHE = new Map(); // key -> { path, size, ts }
+const DOWNLOAD_CACHE = new Map(); // key -> { path, size, ts, lastAccess }
+// Files are deleted after serving to prevent disk space accumulation.
+// A periodic sweep cleans up any stale entries (e.g. crashed mid-stream).
+const DOWNLOAD_TTL = 5 * 60 * 1000; // 5 min — delete after last access
+
 const DOWNLOAD_DIR = path.join(CONFIG.DEPS_DIR, 'downloads');
 async function ytdlDownload(key) {
   const cacheKey = `dl:${key}`;
@@ -600,30 +604,27 @@ async function ytdlDownload(key) {
     '--sleep-requests', '1',
     '--retries', '3',
     '--fragment-retries', '3',
-    // Use --format best (progressive): a single file with both video and
-    // audio. bestvideo+bestaudio requires adaptive streams that need PO
-    // tokens at the segment level (403 on android_vr since 2026.08).
-    // Progressive formats work with the default client + bgutil POT sidecar.
-    '-f', 'best',
+    // Progressive formats (video+audio in one file) don't need PO tokens.
+    // 18 = 360p mp4, 22 = 720p mp4, 160 = 144p mp4. Try highest first,
+    // fall through to lower. Avoids adaptive format PO-token issues.
+    '-f', '18/22/160/best',
     '-o', outPath,
   ];
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
   if (existsSync(pluginDir)) {
     args.push('--plugin-dirs', pluginDir);
   }
-  // WARP / proxy: route through Cloudflare WARP to get a Cloudflare IP.
+  // WARP / proxy: route through Cloudflare WARP (SOCKS5) to get a
+  // Cloudflare IP. YouTube doesn't block Cloudflare IPs. The download
+  // MUST use the same proxy that extraction used — URLs are IP-bound.
+  // socks5:// (not socks5h://) — IPv4 exits work better per GitHub research.
   if (CONFIG.YTDLP_PROXY) {
     args.push('--proxy', CONFIG.YTDLP_PROXY);
   }
-  if (CONFIG.POT_PROVIDER_URL) {
-    args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
-  }
   args.push(url);
-  // Client ladder for download. android_vr is excluded — it now requires
-  // GVS PO tokens for downloads (403 since yt-dlp 2026.08). ios and
-  // tv_downgraded may not have progressive formats. default + bgutil POT
-  // sidecar is the reliable path.
-  const clients = ['default', 'ios', 'tv_downgraded'];
+  // Single client: default. Progressive formats don't need client-specific
+  // extraction. WARP handles the IP block, so no bot-check/PO-token issues.
+  const clients = ['default'];
   let lastErr = '';
   for (const client of clients) {
     if (client !== 'default') {
@@ -648,7 +649,7 @@ async function ytdlDownload(key) {
     if (r.code === 0 && existsSync(outPath)) {
       const stat = statSync(outPath);
       if (stat.size > 0) {
-        const entry = { path: outPath, size: stat.size, ts: Date.now() };
+        const entry = { path: outPath, size: stat.size, ts: Date.now(), lastAccess: Date.now() };
         DOWNLOAD_CACHE.set(cacheKey, entry);
         console.error(`[dl] ${key} downloaded: ${stat.size}B via ${client}`);
         return entry;
@@ -659,6 +660,36 @@ async function ytdlDownload(key) {
   }
   return { error: lastErr || 'download failed for all clients' };
 }
+
+// Delete a downloaded MP4 file and remove it from cache.
+function cleanupDownload(key) {
+  const cacheKey = `dl:${key}`;
+  const entry = DOWNLOAD_CACHE.get(cacheKey);
+  if (entry && entry.path) {
+    try {
+      if (existsSync(entry.path)) {
+        unlinkSync(entry.path);
+        console.error(`[cleanup] deleted ${entry.path} (${entry.size}B)`);
+      }
+    } catch (e) {
+      console.error(`[cleanup] failed to delete ${entry.path}: ${e.message}`);
+    }
+    DOWNLOAD_CACHE.delete(cacheKey);
+  }
+}
+
+// Periodic sweep: delete files not accessed within DOWNLOAD_TTL.
+// Prevents accumulation if a stream is interrupted or crashes.
+function sweepDownloads() {
+  const now = Date.now();
+  for (const [cacheKey, entry] of DOWNLOAD_CACHE) {
+    if (now - (entry.lastAccess || entry.ts) > DOWNLOAD_TTL) {
+      cleanupDownload(cacheKey.replace('dl:', ''));
+    }
+  }
+}
+// Run sweep every 5 minutes.
+setInterval(sweepDownloads, 5 * 60 * 1000).unref();
 
 async function ytdlExtract(key) {
   const cacheKey = `ytdl:${key}`;
@@ -1030,6 +1061,11 @@ async function handleStream(req, res, u, key) {
       'Cache-Control': 'public, max-age=3600',
     };
 
+    // Update lastAccess so the sweep doesn't delete a file being played.
+    const cacheKey = `dl:${key}`;
+    const cacheEntry = DOWNLOAD_CACHE.get(cacheKey);
+    if (cacheEntry) cacheEntry.lastAccess = Date.now();
+
     if (clientRange) {
       const m = /bytes=(\d+)-(\d*)/.exec(clientRange);
       if (m) {
@@ -1049,17 +1085,25 @@ async function handleStream(req, res, u, key) {
         closeSync(fd);
         res.write(buf);
         res.end();
+        // If this was the start of the file (bytes=0-), delete after serve
+        // to free disk space. The player will re-download if needed.
+        if (start === 0) {
+          setTimeout(() => cleanupDownload(key), 2000);
+        }
         return;
       }
     }
 
-    // No range — serve the whole file.
+    // No range — serve the whole file, then delete.
     headers['Content-Length'] = String(fileSize);
     res.writeHead(200, headers);
     const fd = openSync(filePath, 'r');
     const stream = createReadStream(filePath, { fd, start: 0, end: fileSize - 1 });
     stream.on('error', () => { try { res.end(); } catch {} });
     stream.pipe(res);
+    // Delete the file after the stream ends to prevent disk accumulation.
+    stream.on('end', () => setTimeout(() => cleanupDownload(key), 2000));
+    stream.on('close', () => setTimeout(() => cleanupDownload(key), 2000));
   } catch (e) {
     return send(res, 500, { error: `stream failed: ${e.message}`, key });
   }
