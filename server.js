@@ -667,17 +667,11 @@ async function handleSegment(req, res, u) {
   if (!YT_HOST_RE.test(t.hostname.toLowerCase())) return send(res, 403, { error: 'blocked host' });
 
   try {
-    // Use the client-specific User-Agent from the MPD, if present.
-    // Format URLs are signed for the extracting client's UA — wrong UA = 403.
-    const clientUA = u.searchParams.get('ua');
-    const h = { 'User-Agent': clientUA || UA };
-    // VIP format URLs (fvip) require Origin/Referer headers that yt-dlp
-    // normally sends. Without them, YouTube returns 403 even with a
-    // matching User-Agent. These are passed through from the MPD.
-    const origin = u.searchParams.get('origin');
-    const referer = u.searchParams.get('referer');
-    if (origin) h['Origin'] = origin;
-    if (referer) h['Referer'] = referer;
+    // The probe (probeInitLen) fetches format URLs with just the default UA
+    // and gets 206. But sending the client-specific UA (or Origin/Referer)
+    // triggers a 403 — YouTube rejects those header combos on datacenter IPs.
+    // So the proxy must use the same minimal headers as the probe.
+    const h = { 'User-Agent': UA };
     if (req.headers.range) h.Range = req.headers.range;
     const sub = await fetch(t, { signal: AbortSignal.timeout(30000), headers: h });
     if (!sub.ok && sub.status !== 206) return send(res, 502, { error: `upstream HTTP ${sub.status}` });
