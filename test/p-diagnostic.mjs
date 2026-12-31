@@ -167,29 +167,44 @@ try {
       log(`  body as text head: ${segBuf.slice(0, 120).toString('utf8')}`);
 
       // 4b. Direct fetch comparison — bypass the proxy, hit YouTube directly
-      // with the same headers the proxy uses. Tests both small and large Range
-      // to confirm that Range size is the 403 trigger.
+      // with the same headers the proxy/probe uses. Tests both small and large
+      // Range, with and without User-Agent, to pinpoint the 403 trigger.
       log(`\n--- Step 4b: Direct fetch (bypass proxy) ---`);
-      // Small range (4KB) — what the proxy used before the fix
-      const directSmall = await fetch(decoded, {
+      const DIAG_UA = 'subtitles-api/1.0 (+https://github.com/)';
+      // Test 1: small Range, no UA (what the diagnostic did before)
+      const t1 = await fetch(decoded, {
         headers: { 'Range': 'bytes=0-4095' },
         signal: AbortSignal.timeout(10000),
       });
-      const smallBuf = Buffer.from(await directSmall.arrayBuffer());
-      log(`  small Range (bytes=0-4095): status=${directSmall.status}, bytes=${smallBuf.length}`);
-      // Large range (1MB) — what the probe uses
-      const directLarge = await fetch(decoded, {
+      const t1Buf = Buffer.from(await t1.arrayBuffer());
+      log(`  [1] small Range, no UA:       status=${t1.status}, bytes=${t1Buf.length}`);
+      // Test 2: large Range, no UA
+      const t2 = await fetch(decoded, {
         headers: { 'Range': 'bytes=0-1048575' },
         signal: AbortSignal.timeout(10000),
       });
-      const largeBuf = Buffer.from(await directLarge.arrayBuffer());
-      log(`  large Range (bytes=0-1048575): status=${directLarge.status}, bytes=${largeBuf.length}`);
-      if (directSmall.status === 403 && directLarge.status === 206) {
-        log('  ✓ CONFIRMED: small Range → 403, large Range → 206 (Range size is the trigger)');
-      } else if (directLarge.status === 206 && largeBuf.length > 100) {
-        log('  ✓ large Range works — proxy fix (always fetch 1MB) should resolve it');
+      const t2Buf = Buffer.from(await t2.arrayBuffer());
+      log(`  [2] large Range, no UA:       status=${t2.status}, bytes=${t2Buf.length}`);
+      // Test 3: large Range, with UA (matches probe)
+      const t3 = await fetch(decoded, {
+        headers: { 'User-Agent': DIAG_UA, 'Range': 'bytes=0-1048575' },
+        signal: AbortSignal.timeout(10000),
+      });
+      const t3Buf = Buffer.from(await t3.arrayBuffer());
+      log(`  [3] large Range, with UA:     status=${t3.status}, bytes=${t3Buf.length}`);
+      // Test 4: no Range, with UA
+      const t4 = await fetch(decoded, {
+        headers: { 'User-Agent': DIAG_UA },
+        signal: AbortSignal.timeout(10000),
+      });
+      const t4Buf = Buffer.from(await t4.arrayBuffer());
+      log(`  [4] no Range, with UA:        status=${t4.status}, bytes=${t4Buf.length}`);
+      if (t3.status === 206) {
+        log('  ✓ UA + large Range works — proxy must match these headers exactly');
+      } else if (t4.status === 206) {
+        log('  ✓ UA + no Range works — Range header itself triggers 403');
       } else {
-        log(`  ? unexpected: small=${directSmall.status}, large=${directLarge.status}`);
+        log(`  ? All direct fetches failed — URL may be IP-bound or stale`);
       }
 
       // Check if it's HTML (error page) vs binary video
