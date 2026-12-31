@@ -10,12 +10,12 @@ Waiting for self-provisioning...
 Provisioning done.
 
 --- Step 2: Player HTML structure ---
-  /p/550 status: 404
-  /p/550 returned 404 (TMDB unreachable in sandbox)
-  → Verifying code structure via source inspection
-  ✓ playerHtml() generates raw <video> tag with /y/:key src
-  ✓ /state polling for mute control
-  ✓ video.muted = d.muted mute control
+  /p/550 status: 200
+  ✓ player HTML loads
+  has <video> element: true
+  has video src /y/: true
+  has /state polling: true
+  ✓ Player HTML uses raw <video> tag — correct
 
 --- Step 3: GET /y/dfeUzm6KF4g (DASH MPD manifest) ---
   status: 502
@@ -23,7 +23,7 @@ Provisioning done.
   status 502 — expected in sandbox (yt-dlp placeholder + no WARP)
   → Live streaming must be verified on deploy server with WARP
   body: {
-  "error": "yt-dlp (default) exited 0: ",
+  "error": "yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')",
   "key": "dfeUzm6KF4g"
 }
 
@@ -53,12 +53,25 @@ Provisioning done.
     6. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
-[warp] warp-cli not found. Install with: apt install cloudflare-warp
-[warp] Then run: warp-cli registration new && warp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect
-[provision]  bgutil-pot exited with code 0
-[ytdl] web_embedded: NO OUTPUT (code 0, 3ms) — 
-[ytdl] tv_downgraded: NO OUTPUT (code 0, 3ms) — 
-[ytdl] android_vr: NO OUTPUT (code 0, 2ms) — 
-[ytdl] default: NO OUTPUT (code 0, 3ms) — 
-[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) exited 0: 
+arp-cli mode proxy && warp-cli proxy port 40000 && warp-cli connect
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for tiWCNtGDGEY: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for BdJKm16Co6M: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
 
