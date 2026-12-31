@@ -98,7 +98,9 @@ cat <<EOF
 {"formats":[
 {"itag":"137","url":"http://127.0.0.1:${segPort}/video-1080.mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"vbr":8000000,"ext":"mp4"},
 {"itag":"136","url":"http://127.0.0.1:${segPort}/video-720.mp4","vcodec":"avc1.4d401f","acodec":"none","width":1280,"height":720,"vbr":4000000,"ext":"mp4"},
-{"itag":"140","url":"http://127.0.0.1:${segPort}/audio-140.mp4","vcodec":"none","acodec":"mp4a.40.2","abr":128000,"ext":"m4a"}
+{"itag":"140","url":"http://127.0.0.1:${segPort}/audio-140.mp4","vcodec":"none","acodec":"mp4a.40.2","abr":128000,"ext":"m4a"},
+{"itag":"96","url":"http://127.0.0.1:${segPort}/hls/master.m3u8","vcodec":"avc1.640028","acodec":"mp4a.40.2","ext":"m3u8"},
+{"itag":"97","url":"http://127.0.0.1:${segPort}/hls/hls_playlist/1080/index.m3u8","vcodec":"avc1.640028","acodec":"mp4a.40.2","ext":"m3u8"}
 ]}
 EOF
 `;
@@ -479,6 +481,9 @@ test('GET /y/:key returns a DASH MPD manifest with proxied URLs', async (t) => {
   assert.match(mpd, /AdaptationSet/, 'has adaptation sets');
   assert.match(mpd, /Representation/, 'has representations');
   assert.match(mpd, /\/y\?u=/, 'segment URLs rewritten through proxy');
+  // HLS/M3U8 formats must be excluded — dash.js cannot play HLS playlists
+  assert.doesNotMatch(mpd, /\.m3u8/, 'HLS playlist URLs excluded from MPD');
+  assert.doesNotMatch(mpd, /hls_playlist/, 'hls_playlist URLs excluded from MPD');
   // video and audio both present (using yt-dlp's vcodec/acodec)
   assert.match(mpd, /avc1/, 'video codecs present');
   assert.match(mpd, /mp4a/, 'audio codecs present');

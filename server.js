@@ -411,7 +411,14 @@ async function ytdlExtract(key) {
       });
     });
     const data = JSON.parse(stdout);
-    const formats = (data.formats || []).filter((f) => f && f.url);
+    // Filter to direct media URLs only — exclude HLS playlists (M3U8).
+    // dash.js cannot play HLS; it needs direct fMP4/webm segment URLs.
+    const formats = (data.formats || []).filter((f) => {
+      if (!f || !f.url) return false;
+      if (f.ext === 'm3u8') return false;
+      if (f.url.includes('hls_playlist')) return false;
+      return true;
+    });
     out = { formats, error: null };
   } catch (e) {
     out = { formats: [], error: e.message };
