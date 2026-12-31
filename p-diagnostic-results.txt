@@ -26,7 +26,7 @@ FAIL: /p/550 returned 500
 --- Step 3: GET /y/dQw4w9WgXcQ (DASH MPD) ---
   status: 200
   content-type: application/dash+xml; charset=utf-8
-  body length: 3771
+  body length: 3817
   ✓ MPD returned
   has <MPD: true
   has Representation: true
@@ -36,13 +36,13 @@ FAIL: /p/550 returned 500
   player client used: android_vr
 
   BaseURL count: 2
-  [0] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr1---sn-p5qs7nd7.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798761907%26ei%3DU5k2a9_1Hcma0_wP8YW9sAM%26ip%3D74.249.7.8%26id%3Do-ALQguWvYk1bUkc6C1qDUacLXIuChp6sP60nq0md_ENQO%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26met%3D1798740307%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-p5qs7nd7%252Csn-5uaeznse%26ms%3Daub%252Conr%26mv%3Dm%26mvi%3D1%26pl%3D16%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D4930375%26bui%3DAZIlyCgEU0yZWEvl6-WzL7DZqcSo9Ayeq43FhPftXR1Ohm58UmQ9AeiSFGsf9I3mov_t0RJiuTGL_nyo%26spc%3DnfZ8ZsQ1RsilFuToeW-kXeVhkm0AE-hkPp3Im0LiCud3cJOWuflTwLziyw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798739891%26fvip%3D2%26epbp%3D1%26fexp%3D51565115%252C52338435%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRgIhALac_1bnM_Qv_u6AYbpq5DkN-lvLkXeZpNNpf785kZxfAiEA-LrlNZOdkgpjxDV3j5jgV52XUl-CytKH72BEcOD9RjM%253D%26lsparams%3Dmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRAIgHNnpDq5VPQZ6NVs-clNP7Uv8ANIE310ABTYfX9swH5kCIGL5NUH_ElFuebe81u7a5sW-u6Nok1EwbXhV_z7Noc1B&ua=com.google.android.apps.youtube.vr.oculus%2F1.61.44%20(Linux%3B%20U%3B%20Android%2012%3B%20eureka-user%20Build%2FSQ3A.220605.009.A1)%20gzip
-  [1] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr1---sn-p5qs7nd7.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798761907%26ei%3DU5k2a9_1Hcma0_wP8YW9sAM%26ip%3D74.249.7.8%26id%3Do-ALQguWvYk1bUkc6C1qDUacLXIuChp6sP60nq0md_ENQO%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26met%3D1798740307%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-p5qs7nd7%252Csn-5uaeznse%26ms%3Daub%252Conr%26mv%3Dm%26mvi%3D1%26pl%3D16%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D4930375%26bui%3DAZIlyCgEU0yZWEvl6-WzL7DZqcSo9Ayeq43FhPftXR1Ohm58UmQ9AeiSFGsf9I3mov_t0RJiuTGL_nyo%26spc%3DnfZ8ZsQ1RsilFuToeW-kXeVhkm0AE-hkPp3Im0LiCud3cJOWuflTwLziyw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798739891%26fvip%3D2%26epbp%3D1%26fexp%3D51565115%252C52338435%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRgIhALac_1bnM_Qv_u6AYbpq5DkN-lvLkXeZpNNpf785kZxfAiEA-LrlNZOdkgpjxDV3j5jgV52XUl-CytKH72BEcOD9RjM%253D%26lsparams%3Dmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRAIgHNnpDq5VPQZ6NVs-clNP7Uv8ANIE310ABTYfX9swH5kCIGL5NUH_ElFuebe81u7a5sW-u6Nok1EwbXhV_z7Noc1B&ua=com.google.android.apps.youtube.vr.oculus%2F1.61.44%20(Linux%3B%20U%3B%20Android%2012%3B%20eureka-user%20Build%2FSQ3A.220605.009.A1)%20gzip
+  [0] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr4---sn-vgqsrnld.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798762139%26ei%3DO5o2a_rlELehir4Pgf6Y8QU%26ip%3D52.162.137.97%26id%3Do-ABLXd3zq_i3ZiPdLfv7e0delvj4s1cs86WP6z7g8A_mn%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1273%26met%3D1798740539%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-vgqsrnld%252Csn-q4fzened%26ms%3Daub%252Conr%26mv%3Dm%26mvi%3D4%26pl%3D16%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D3545000%26bui%3DAZIlyCjcszLIPszsy7t6oTHgO1OHaCX7yHfBA5zLnajkJxQCRLCl1VIxXYY8qXfPUwcR7MLlOqNfSwL7%26spc%3DnfZ8ZkDS__ScTCESAi_bhFnlcq4Gi9oUJ3nt9o4YEF32huoOWCilsOt7Gw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798740117%26fvip%3D5%26epbp%3D1%26fexp%3D51565115%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIhAIJ3ygAlmelemi2nil4l22pZwAkD6-C1Olh_cpf3ZoPVAiBfC_kIK8E-GMLvQ0RUnJqrlu4xBQApVPg-OHUK_C2Wlg%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRgIhAOWVL6x1tqV9EJpqUHRmGQBXZ3ZLsfetpgJ7vIJqFMZtAiEA8kDBXijuk0XLpaFt5bNPojDpt84AZbeoKP5hi_OYW3k%253D&ua=com.google.android.apps.youtube.vr.oculus%2F1.61.44%20(Linux%3B%20U%3B%20Android%2012%3B%20eureka-user%20Build%2FSQ3A.220605.009.A1)%20gzip
+  [1] http://127.0.0.1:4130/y?u=https%3A%2F%2Frr4---sn-vgqsrnld.googlevideo.com%2Fvideoplayback%3Fexpire%3D1798762139%26ei%3DO5o2a_rlELehir4Pgf6Y8QU%26ip%3D52.162.137.97%26id%3Do-ABLXd3zq_i3ZiPdLfv7e0delvj4s1cs86WP6z7g8A_mn%26itag%3D18%26source%3Dyoutube%26requiressl%3Dyes%26xpc%3DEgVo2aDSNQ%253D%253D%26cps%3D1273%26met%3D1798740539%252C%26mh%3D7c%26mm%3D18%252C26%26mn%3Dsn-vgqsrnld%252Csn-q4fzened%26ms%3Daub%252Conr%26mv%3Dm%26mvi%3D4%26pl%3D16%26rms%3Daub%252Caub%26pcm2%3Dno%26initcwndbps%3D3545000%26bui%3DAZIlyCjcszLIPszsy7t6oTHgO1OHaCX7yHfBA5zLnajkJxQCRLCl1VIxXYY8qXfPUwcR7MLlOqNfSwL7%26spc%3DnfZ8ZkDS__ScTCESAi_bhFnlcq4Gi9oUJ3nt9o4YEF32huoOWCilsOt7Gw%26vprv%3D1%26svpuc%3D1%26mime%3Dvideo%252Fmp4%26rqh%3D1%26cnr%3D14%26ratebypass%3Dyes%26dur%3D213.089%26lmt%3D1766960953317159%26mt%3D1798740117%26fvip%3D5%26epbp%3D1%26fexp%3D51565115%26c%3DANDROID_VR%26txp%3D5538534%26sparams%3Dexpire%252Cei%252Cip%252Cid%252Citag%252Csource%252Crequiressl%252Cxpc%252Cpcm2%252Cbui%252Cspc%252Cvprv%252Csvpuc%252Cmime%252Crqh%252Ccnr%252Cratebypass%252Cdur%252Clmt%26sig%3DAE0s2JYwRQIhAIJ3ygAlmelemi2nil4l22pZwAkD6-C1Olh_cpf3ZoPVAiBfC_kIK8E-GMLvQ0RUnJqrlu4xBQApVPg-OHUK_C2Wlg%253D%253D%26lsparams%3Dcps%252Cmet%252Cmh%252Cmm%252Cmn%252Cms%252Cmv%252Cmvi%252Cpl%252Crms%252Cinitcwndbps%26lsig%3DAPaTxxMwRgIhAOWVL6x1tqV9EJpqUHRmGQBXZ3ZLsfetpgJ7vIJqFMZtAiEA8kDBXijuk0XLpaFt5bNPojDpt84AZbeoKP5hi_OYW3k%253D&ua=com.google.android.apps.youtube.vr.oculus%2F1.61.44%20(Linux%3B%20U%3B%20Android%2012%3B%20eureka-user%20Build%2FSQ3A.220605.009.A1)%20gzip
 
   non-https count: 2 (expected http in CI local test)
 
 --- Step 4: GET /y?u= (first segment through proxy) ---
-  upstream URL: https://rr1---sn-p5qs7nd7.googlevideo.com/videoplayback?expire=1798761907&ei=U5k2a9_1Hcma0_wP8YW9sAM&ip=74.249.7.8&id=o-...
+  upstream URL: https://rr4---sn-vgqsrnld.googlevideo.com/videoplayback?expire=1798762139&ei=O5o2a_rlELehir4Pgf6Y8QU&ip=52.162.137.97&id...
   UA param: com.google.android.apps.youtube.vr.oculus/1.61.44 (Linux; U;...
   proxy status: 502
   proxy content-type: application/json; charset=utf-8
@@ -66,4 +66,26 @@ FAIL: segment too small (34 bytes)
   ✓ audio AdaptationSet present
 
 === /server stderr (last 2000 chars) ===
+: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for tiWCNtGDGEY: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for BdJKm16Co6M: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: extracted 5 format(s) (3164ms, code 0)
+[ytdl] android_vr: probe status=206, ok=true
 
