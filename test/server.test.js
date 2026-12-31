@@ -38,7 +38,9 @@ function startMockUpstream() {
 // Start the real server with a fake TMDB API too, so id mapping is testable offline.
 function startServer(env) {
   return new Promise((resolve, reject) => {
-    const proc = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Disable auto-provisioning in tests — trailers are mocked.
+    const testEnv = { AUTO_PROVISION: '0', ...env };
+    const proc = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, ...testEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
     let started = false;
     proc.stdout.on('data', (d) => {
       const s = d.toString();

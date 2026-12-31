@@ -106,9 +106,12 @@ All configuration is environment variables (copy `.env.example`):
 | `PORT` / `HOST` | no | `3000` / `0.0.0.0`. |
 | `CACHE_TTL` / `TMDB_CACHE_TTL` | no | Response / id-mapping cache TTLs in seconds. |
 | `TMDB_API_BASE` | no | Override the TMDB API base (useful for testing). |
-| `YTDLP_PATH` | no | Path to the `yt-dlp` executable. Default `yt-dlp`. Needed for trailers. |
-| `POT_PROVIDER_URL` | no | URL of the bgutil PO-token sidecar. Default `http://127.0.0.1:4416`. Needed for trailers. |
+| `YTDLP_PATH` | no | Path to yt-dlp binary. Auto-downloaded to `./deps/yt-dlp` if missing. |
+| `BGUTIL_POT_PATH` | no | Path to bgutil-pot binary. Auto-downloaded to `./deps/bgutil-pot` if missing. |
+| `POT_PROVIDER_URL` | no | URL of the bgutil PO-token sidecar. Auto-started on port 4416. |
 | `YTDLP_TIMEOUT` | no | yt-dlp extraction timeout in ms. Default `30000`. |
+| `AUTO_PROVISION` | no | Set to `0` to skip auto-download of yt-dlp + bgutil-pot. Default on. |
+| `DEPS_DIR` | no | Directory for auto-downloaded binaries. Default `./deps`. |
 
 **You only need to set `TMDB_API_KEY`** for subtitles. **Trailers additionally need
 yt-dlp + the bgutil sidecar** (see the Trailers section below).
@@ -153,26 +156,23 @@ GET  /state?key=<videoKey>    → { "muted": true|false }
 
 > **Note:** YouTube now requires PO tokens for all InnerTube clients, so raw InnerTube
 > calls fail (400/403/UNPLAYABLE). yt-dlp + bgutil is the reliable path that solves this.
-> Keep yt-dlp and the bgutil sidecar updated — YouTube changes its attestation regularly.
 
-### Deployment requirements (trailers)
+### Self-provisioning (zero setup)
 
-Trailer streaming needs **two extra services** on the server (subtitles alone need only
-`TMDB_API_KEY`):
+**Trailers work out of the box.** On first startup, the server automatically downloads
+everything it needs into `./deps/`:
 
-1. **yt-dlp** (Python) — extracts the stream URLs:
-   ```bash
-   pip install yt-dlp bgutil-ytdlp-pot-provider
-   ```
-2. **bgutil PO-token sidecar** — mints the PO tokens YouTube requires. Run it as a
-   separate service (Docker recommended):
-   ```bash
-   docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
-   ```
+- **yt-dlp** — standalone PyInstaller binary (bundles Python, no install needed)
+- **bgutil-pot** — Rust single binary (no Docker, no Node runtime, no canvas)
+- **bgutil plugin** — extracted to `./deps/plugins/`
 
-The server finds yt-dlp via `YTDLP_PATH` (default `yt-dlp`) and the sidecar via
-`POT_PROVIDER_URL` (default `http://127.0.0.1:4416`). If yt-dlp isn't installed, the
-`/y` and `/p` routes return 502 — subtitles (`/m`, `/s`) keep working.
+It then starts the `bgutil-pot` HTTP sidecar on `127.0.0.1:4416` as a child process.
+yt-dlp finds the plugin via `--plugin-dirs` and calls the sidecar automatically. No
+Docker, no Python, no npm, no manual steps.
+
+Set `AUTO_PROVISION=0` to skip auto-download (useful if you pre-install binaries or want
+to manage them yourself). The server still starts immediately — subtitles work regardless;
+trailers just 502 until the binaries are available.
 
 ## Run locally
 
@@ -194,13 +194,12 @@ addon so id-mapping, normalization, and the proxy guards are exercised without n
 ## Pterodactyl deployment
 
 - **Application**: Node.js, **Startup**: `node server.js`, **Port**: the port you set in `PORT`.
-- **Env**: add `TMDB_API_KEY` in the panel's environment variables. The subtitle sources
+- **Env**: add only `TMDB_API_KEY` in the panel's environment variables. The subtitle sources
   are built into the code — no `UPSTREAM_BASE` needed. Do **not** commit `.env`.
-- **Trailers (optional)**: trailer streaming needs **yt-dlp** + the **bgutil sidecar**
-  running on the same host. Install yt-dlp (`pip install yt-dlp bgutil-ytdlp-pot-provider`)
-  and run the bgutil container (`docker run -d -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider`).
-  Set `YTDLP_PATH` and `POT_PROVIDER_URL` if they differ from the defaults. Without these,
-  `/y` and `/p` return 502 but subtitles keep working.
+- **Trailers**: **zero extra setup.** The server auto-downloads yt-dlp + bgutil-pot into
+  `./deps/` on first startup and starts the POT sidecar automatically. No Docker, no Python,
+  no manual install. The server needs outbound internet access to GitHub on first boot to
+  download the binaries (one-time, ~90 MB total).
 
 ## Notes
 

@@ -18,8 +18,14 @@
  */
 
 import http from 'node:http';
+import https from 'node:https';
 import { spawn, spawnSync } from 'node:child_process';
 import { URL } from 'node:url';
+import { createWriteStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
 
@@ -48,11 +54,16 @@ const CONFIG = {
   TMDB_CACHE_TTL: Number(process.env.TMDB_CACHE_TTL) || 86400, // seconds
   UPSTREAM_TIMEOUT: Number(process.env.UPSTREAM_TIMEOUT) || 20000,
   SUBS_PER_LANG: Number(process.env.SUBS_PER_LANG) || 5, // top N subtitles kept per language
-  // ---- Trailers (yt-dlp backend) ----
-  // Path to the yt-dlp executable. Must be installed on the server.
-  YTDLP_PATH: process.env.YTDLP_PATH || 'yt-dlp',
-  // URL of the bgutil PO-token sidecar (solves YouTube's attestation wall).
-  // Default matches the bgutil-ytdlp-pot-provider default port.
+  // ---- Trailers (yt-dlp + bgutil POT sidecar, self-provisioning) ----
+  // The server auto-downloads yt-dlp + the Rust bgutil-pot sidecar + plugin
+  // into ./deps on first startup. Set AUTO_PROVISION=0 to skip.
+  AUTO_PROVISION: process.env.AUTO_PROVISION !== '0',
+  DEPS_DIR: process.env.DEPS_DIR || path.join(__dirname, 'deps'),
+  // Path to the yt-dlp executable. Auto-downloaded if not found.
+  YTDLP_PATH: process.env.YTDLP_PATH || path.join(__dirname, 'deps', 'yt-dlp'),
+  // Path to the bgutil-pot (Rust) binary. Auto-downloaded if not found.
+  BGUTIL_POT_PATH: process.env.BGUTIL_POT_PATH || path.join(__dirname, 'deps', 'bgutil-pot'),
+  // URL of the bgutil PO-token sidecar. Auto-started on port 4416.
   POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
   // yt-dlp extraction timeout (ms)
   YTDLP_TIMEOUT: Number(process.env.YTDLP_TIMEOUT) || 30000,
@@ -368,6 +379,11 @@ async function ytdlExtract(key) {
 
   const url = `https://www.youtube.com/watch?v=${key}`;
   const args = ['-J', '--no-playlist', '--no-warnings', '--no-cache', '--no-part'];
+  // Point yt-dlp at the provisioned plugin directory so it loads the POT provider.
+  const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
+  if (existsSync(pluginDir)) {
+    args.push('--plugin-dirs', pluginDir);
+  }
   if (CONFIG.POT_PROVIDER_URL) {
     args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
   }
@@ -903,6 +919,159 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// --------------------------------------------------------------------------
+// Self-provisioning: yt-dlp + bgutil POT sidecar (Rust)
+// --------------------------------------------------------------------------
+// On first startup, downloads standalone binaries (no Python, no Docker, no
+// npm) into ./deps and starts the bgutil-pot HTTP server as a child process.
+//   - yt-dlp:  PyInstaller standalone binary (bundles Python)
+//   - bgutil-pot: Rust single binary (no runtime deps)
+//   - plugin:  bgutil-ytdlp-pot-provider-rs.zip (extracted to deps/plugins)
+// yt-dlp finds the plugin via --plugin-dirs and calls the sidecar automatically.
+
+function detectArch() {
+  const a = process.arch; // 'x64' | 'arm64' | ...
+  if (a === 'arm64') return 'aarch64';
+  return 'x86_64';
+}
+
+function downloadFile(url, dest) {
+  return new Promise((resolve, reject) => {
+    const file = createWriteStream(dest);
+    const req = https.get(url, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        file.close();
+        return downloadFile(res.headers.location, dest).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) {
+        file.close();
+        return reject(new Error(`HTTP ${res.statusCode} downloading ${url}`));
+      }
+      res.pipe(file);
+      file.on('finish', () => file.close(resolve));
+    });
+    req.on('error', reject);
+  });
+}
+
+async function provisionDeps() {
+  const arch = detectArch();
+  const depsDir = CONFIG.DEPS_DIR;
+  const pluginsDir = path.join(depsDir, 'plugins');
+
+  // --- yt-dlp standalone binary ---
+  if (!existsSync(CONFIG.YTDLP_PATH) || !existsSync(CONFIG.BGUTIL_POT_PATH)) {
+    console.log(`[provision] Downloading yt-dlp + bgutil-pot for ${arch}...`);
+    mkdirSync(depsDir, { recursive: true });
+
+    // yt-dlp standalone (PyInstaller — bundles Python, no install needed)
+    const ytdlpUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux${arch === 'aarch64' ? '_aarch64' : ''}`;
+    if (!existsSync(CONFIG.YTDLP_PATH)) {
+      try {
+        console.log(`[provision]  yt-dlp → ${CONFIG.YTDLP_PATH}`);
+        await downloadFile(ytdlpUrl, CONFIG.YTDLP_PATH);
+        chmodSync(CONFIG.YTDLP_PATH, 0o755);
+      } catch (e) {
+        console.warn(`[provision]  yt-dlp download failed: ${e.message}. Trailers will 502.`);
+      }
+    }
+
+    // bgutil-pot Rust binary (single binary, no runtime deps)
+    const bgutilUrl = `https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/latest/download/bgutil-pot-linux-${arch}`;
+    if (!existsSync(CONFIG.BGUTIL_POT_PATH)) {
+      try {
+        console.log(`[provision]  bgutil-pot → ${CONFIG.BGUTIL_POT_PATH}`);
+        await downloadFile(bgutilUrl, CONFIG.BGUTIL_POT_PATH);
+        chmodSync(CONFIG.BGUTIL_POT_PATH, 0o755);
+      } catch (e) {
+        console.warn(`[provision]  bgutil-pot download failed: ${e.message}. Trailers may fail PO-token.`);
+      }
+    }
+
+    // Plugin zip — extract to deps/plugins
+    const pluginZip = path.join(depsDir, 'bgutil-plugin.zip');
+    const pluginZipUrl = 'https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/latest/download/bgutil-ytdlp-pot-provider-rs.zip';
+    try {
+      mkdirSync(pluginsDir, { recursive: true });
+      const pluginDir = path.join(pluginsDir, 'bgutil-ytdlp-pot-provider');
+      if (!existsSync(path.join(pluginDir, 'yt_dlp_plugins'))) {
+        console.log(`[provision]  plugin → ${pluginDir}`);
+        await downloadFile(pluginZipUrl, pluginZip);
+        // Extract zip with unzip if available, else with python3, else manual
+        const extract = spawnSync('unzip', ['-o', '-q', pluginZip, '-d', pluginsDir], { stdio: 'pipe' });
+        if (extract.status !== 0) {
+          const py = spawnSync('python3', ['-m', 'zipfile', '-e', pluginZip, pluginsDir], { stdio: 'pipe' });
+          if (py.status !== 0) {
+            console.warn(`[provision]  plugin extraction failed. Try: unzip ${pluginZip} -d ${pluginsDir}`);
+          }
+        }
+      }
+    } catch (e) {
+      console.warn(`[provision]  plugin download failed: ${e.message}`);
+    }
+  }
+
+  // --- Start bgutil-pot HTTP server if not already running ---
+  if (existsSync(CONFIG.BGUTIL_POT_PATH) && !POT_PROCESS) {
+    try {
+      // Check if already running on the port
+      const ping = await fetch(`${CONFIG.POT_PROVIDER_URL}/ping`, { signal: AbortSignal.timeout(2000) });
+      if (ping.ok) {
+        console.log(`[provision]  bgutil-pot sidecar already running at ${CONFIG.POT_PROVIDER_URL}`);
+      } else {
+        throw new Error('not ok');
+      }
+    } catch {
+      console.log(`[provision]  Starting bgutil-pot sidecar on port 4416...`);
+      POT_PROCESS = spawn(CONFIG.BGUTIL_POT_PATH, ['server', '--host', '127.0.0.1', '--port', '4416'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      POT_PROCESS.on('error', (e) => {
+        console.warn(`[provision]  bgutil-pot spawn failed: ${e.message}`);
+        POT_PROCESS = null;
+      });
+      POT_PROCESS.stdout.on('data', (d) => process.stdout.write(`[bgutil] ${d}`));
+      POT_PROCESS.stderr.on('data', (d) => process.stderr.write(`[bgutil] ${d}`));
+      POT_PROCESS.on('exit', (code) => {
+        console.warn(`[provision]  bgutil-pot exited with code ${code}`);
+        POT_PROCESS = null;
+      });
+      // Wait for sidecar to be ready
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        try {
+          const p = await fetch(`${CONFIG.POT_PROVIDER_URL}/ping`, { signal: AbortSignal.timeout(1000) });
+          if (p.ok) break;
+        } catch {}
+      }
+      console.log(`[provision]  bgutil-pot sidecar ready at ${CONFIG.POT_PROVIDER_URL}`);
+    }
+  }
+}
+
+let POT_PROCESS = null;
+
+// --------------------------------------------------------------------------
+// yt-dlp invocation (uses provisioned binary + plugin + sidecar)
+// --------------------------------------------------------------------------
+
+if (CONFIG.AUTO_PROVISION) {
+  // Provision yt-dlp + bgutil-pot sidecar before serving (non-blocking —
+  // the server starts immediately and trailers 502 until provisioning done).
+  provisionDeps().then(() => {
+    const r = spawnSync(CONFIG.YTDLP_PATH, ['--version'], { stdio: 'ignore' });
+    if (r.error || r.status !== 0) {
+      console.warn(`[warn] yt-dlp not ready at '${CONFIG.YTDLP_PATH}' — trailer streaming (/y, /p) will return 502.`);
+    } else {
+      console.log(`[info] yt-dlp ready (${CONFIG.YTDLP_PATH}). PO-token sidecar: ${CONFIG.POT_PROVIDER_URL}`);
+    }
+  }).catch((e) => {
+    console.warn(`[provision] provisioning error: ${e.message} — trailers will 502.`);
+  });
+} else {
+  console.log('[info] AUTO_PROVISION disabled — trailers require manual yt-dlp + bgutil install.');
+}
+
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   console.log(`subtitles-api listening on ${CONFIG.HOST}:${CONFIG.PORT}`);
   if (!CONFIG.TMDB_API_KEY && !CONFIG.TMDB_ACCESS_TOKEN) {
@@ -912,16 +1081,5 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
     console.warn('[warn] UPSTREAM_BASE not set — no subtitle source configured. Set it to a Stremio subtitle addon base (no /manifest.json).');
   } else {
     console.log(`[info] upstream sources: ${CONFIG.UPSTREAM_BASE.join(', ')}`);
-  }
-  // Check yt-dlp availability (trailers need it + the bgutil sidecar).
-  try {
-    const r = spawnSync(CONFIG.YTDLP_PATH, ['--version'], { stdio: 'ignore' });
-    if (r.error || r.status !== 0) {
-      console.warn(`[warn] yt-dlp not found at '${CONFIG.YTDLP_PATH}' — trailer streaming (/y, /p) will return 502. Install yt-dlp + bgutil-ytdlp-pot-provider.`);
-    } else {
-      console.log(`[info] yt-dlp ready (${CONFIG.YTDLP_PATH}). PO-token sidecar: ${CONFIG.POT_PROVIDER_URL}`);
-    }
-  } catch {
-    console.warn(`[warn] yt-dlp not found at '${CONFIG.YTDLP_PATH}' — trailer streaming (/y, /p) will return 502.`);
   }
 });

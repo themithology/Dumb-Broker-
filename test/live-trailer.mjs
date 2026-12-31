@@ -11,15 +11,27 @@ const ROOT = path.dirname(fileURLToPath(new URL('../server.js', import.meta.url)
 const PORT = process.env.PORT || '4120';
 
 let serverStderr = '';
+let serverStdout = '';
 function startServer(env) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let started = false;
+    let provisioned = false;
     proc.stdout.on('data', (d) => {
       const s = d.toString();
+      serverStdout += s;
       if (s.includes('listening') && !started) {
         started = true;
-        resolve({ proc, port: Number(PORT) });
+        resolve({ proc, port: Number(PORT), waitReady: () => new Promise((res) => {
+          const check = () => {
+            if (serverStdout.includes('yt-dlp ready') || serverStdout.includes('provisioning error') || serverStdout.includes('AUTO_PROVISION disabled')) {
+              res();
+            } else {
+              setTimeout(check, 500);
+            }
+          };
+          setTimeout(check, 500);
+        }) });
       }
     });
     proc.stderr.on('data', (d) => { serverStderr += d.toString(); process.stderr.write(d); });
@@ -31,10 +43,14 @@ function startServer(env) {
 const srv = await startServer({
   PORT,
   TMDB_API_KEY: process.env.TMDB_API_KEY || '944473057acb13a9f84c233b9e3b5178',
-  YTDLP_PATH: process.env.YTDLP_PATH || 'yt-dlp',
-  POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || '',
   UPSTREAM_BASE: 'http://127.0.0.1:1',
+  // AUTO_PROVISION is on by default — server downloads yt-dlp + bgutil-pot.
 });
+
+// Wait for self-provisioning to finish before testing.
+console.log('Waiting for self-provisioning (yt-dlp + bgutil-pot download)...');
+await srv.waitReady();
+console.log('Provisioning complete, running trailer checks...\n');
 
 let failures = 0;
 const results = [];
