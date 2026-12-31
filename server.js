@@ -515,6 +515,7 @@ async function ytdlDownload(key) {
   if (existsSync(pluginDir)) {
     args.push('--plugin-dirs', pluginDir);
   }
+  args.push(url);
   // Try android_vr first (most reliable on datacenter IPs), then default.
   const clients = ['android_vr', 'default'];
   let lastErr = '';
