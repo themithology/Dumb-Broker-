@@ -4,72 +4,25 @@ Waiting for self-provisioning...
 Provisioning done.
 
 --- Step 1: GET /p/550 (player HTML) ---
-  status: 500
-  content-type: text/html; charset=utf-8
-  body length: 459
-FAIL: /p/550 returned 500
-  body: <!doctype html><html><head><meta charset="utf-8"><title>Player Error</title></head>
-<body style="font:14px/1.5 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px">
-<h1>Player Error</h1>
-<pre style="background:#fef2f2;color:#b91c1c;padding:14px;border-radius:8px;overflow:auto">No playable trailer found for /p/550. All YouTube trailers were IP-blocked or unavailable (yt-dlp bot-check).</pre>
-<p>Input id: <code>550</code></p>
-</body></html>
-
---- Step 2: GET /t/550 (trailer list) ---
-  status: 200
-  best key: (none)
-  stream_url: (none)
-  player_url: (none)
-  No trailer key from TMDB — falling back to dQw4w9WgXcQ for stream test
-  (TMDB body: {"input_id":"550","kind_filter":"all","count":4,"best":null,"stream_url":null,"player_url":"http://127.0.0.1:4130/p/550","trailers":[{"id":"64fb16fbdb4ed610343d72c3","site":"youtube","type":"Trailer","name":"20th Anniversary Trailer","key":"dfeUzm6KF4g","size":1080,"official":true,"published_at":"20)
-
---- Step 3: GET /stream/dQw4w9WgXcQ (download + serve) ---
-  This triggers yt-dlp to download the video (may take 10-60s)...
-  status: 502 (17940ms)
-  content-type: application/json; charset=utf-8
-  content-length: null
-  accept-ranges: null
-  error body: {
-  "error": "download failed for all clients",
-  "key": "dQw4w9WgXcQ"
-}
-FAIL: /stream/dQw4w9WgXcQ returned 502
-
---- Step 4: Range request on /stream/dQw4w9WgXcQ ---
-  status: 502
-  content-range: null
-  content-length: null
-  bytes: 128
-FAIL: Range request returned 502 (128 bytes)
-
---- Step 5: End-to-end check ---
-FAIL: End-to-end chain broken
+FAIL: exception: fetch failed
 
 === /server stderr (last 2000 chars) ===
-m-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://git
+ tv_downgraded failed (code 1): ERROR: [youtube] BdJKm16Co6M: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+
+[dl] downloading BdJKm16Co6M via android_vr...
+[dl] BdJKm16Co6M via android_vr failed (code 1): ERROR: [youtube] BdJKm16Co6M: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+
+[dl] downloading BdJKm16Co6M via default...
+[dl] BdJKm16Co6M via default failed (code 1): ERROR: [youtube] BdJKm16Co6M: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+
+[dl] downloading 5KIPwyro8P4 via ios...
+[dl] 5KIPwyro8P4 via ios failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+
+[dl] downloading 5KIPwyro8P4 via tv_downgraded...
+[dl] 5KIPwyro8P4 via tv_downgraded failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+
+[dl] downloading 5KIPwyro8P4 via android_vr...
+[dl] 5KIPwyro8P4 via android_vr failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
+
 [dl] downloading 5KIPwyro8P4 via default...
-[dl] 5KIPwyro8P4 via default failed (code 1): ERROR: [youtube] 5KIPwyro8P4: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://git
-[dl] downloading dQw4w9WgXcQ via ios...
-[dl] dQw4w9WgXcQ via ios failed (code 1): ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available. Use --list-formats for a list of available formats
-
-[dl] downloading dQw4w9WgXcQ via tv_downgraded...
-[dl] dQw4w9WgXcQ via tv_downgraded failed (code 1): ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available. Use --list-formats for a list of available formats
-
-[dl] downloading dQw4w9WgXcQ via android_vr...
-[dl] dQw4w9WgXcQ via android_vr failed (code 1): ERROR: unable to download video data: HTTP Error 403: Forbidden
-
-[dl] downloading dQw4w9WgXcQ via default...
-[dl] dQw4w9WgXcQ via default failed (code 0): 
-[dl] downloading dQw4w9WgXcQ via ios...
-[dl] dQw4w9WgXcQ via ios failed (code 1): ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available. Use --list-formats for a list of available formats
-
-[dl] downloading dQw4w9WgXcQ via tv_downgraded...
-[dl] dQw4w9WgXcQ via tv_downgraded failed (code 1): ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available. Use --list-formats for a list of available formats
-
-[dl] downloading dQw4w9WgXcQ via android_vr...
-[dl] dQw4w9WgXcQ via android_vr failed (code 1): ERROR: unable to download video data: HTTP Error 403: Forbidden
-
-[dl] downloading dQw4w9WgXcQ via default...
-[dl] dQw4w9WgXcQ via default failed (code 1): ERROR: unable to download video data: HTTP Error 416: Requested range not satisfiable
-
 
