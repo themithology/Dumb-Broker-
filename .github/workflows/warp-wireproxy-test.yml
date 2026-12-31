@@ -40,67 +40,19 @@ jobs:
           chmod +x deps/warp/wireproxy
           echo "wireproxy: $(file deps/warp/wireproxy)"
 
-      - name: Register WARP + generate config
+      - name: Run /p streaming diagnostic (server auto-starts wireproxy via ensureWarp)
+        env:
+          YTDLP_PROXY: socks5://127.0.0.1:40000
+          WARP_ENABLED: "1"
         run: |
-          cd deps/warp
-          echo "=== wgcf register ==="
-          ./wgcf register --accept-tos 2>&1
-          echo "exit: $?"
-          echo "=== wgcf generate ==="
-          ./wgcf generate 2>&1
-          echo "exit: $?"
-          echo "=== Config file ==="
-          cat wgcf.conf | head -20
-          cd ../..
-
-      - name: Add SOCKS5 section to wireproxy config
-        run: |
-          if ! grep -q '\[Socks5\]' deps/warp/wgcf.conf; then
-            echo "" >> deps/warp/wgcf.conf
-            echo "[Socks5]" >> deps/warp/wgcf.conf
-            echo "BindAddress = 127.0.0.1:40000" >> deps/warp/wgcf.conf
-            echo "SOCKS5 proxy configured on 127.0.0.1:40000"
-          else
-            echo "Socks5 section already present"
-          fi
-
-      - name: Start wireproxy
-        run: |
-          echo "=== Starting wireproxy ==="
-          ./deps/warp/wireproxy -c deps/warp/wgcf.conf > /tmp/wireproxy.log 2>&1 &
-          WP_PID=$!
-          echo "wireproxy PID: $WP_PID"
-
-          # Wait for the SOCKS5 port to open (use curl since nc may not be installed)
-          READY=0
-          for i in $(seq 1 30); do
-            if curl -x socks5://127.0.0.1:40000 --max-time 3 -s https://1.1.1.1 2>/dev/null | head -c 1; then
-              echo "SOCKS5 port open after ${i}s"
-              READY=1
-              break
-            fi
-            sleep 1
-          done
-          if [ $READY -ne 1 ]; then
-            echo "WIREPROXY_PORT_NOT_OPEN"
-            echo "=== wireproxy log ==="
-            cat /tmp/wireproxy.log
-            exit 1
-          fi
-
-          # Verify WARP tunnel via Cloudflare trace through SOCKS5
-          echo "=== Verifying WARP tunnel via SOCKS5 ==="
-          TRACE=$(curl -x socks5://127.0.0.1:40000 https://1.1.1.1/cdn-cgi/trace 2>&1)
-          echo "$TRACE" | head -20
-          if echo "$TRACE" | grep -q "warp=on"; then
-            echo "WARP_TUNNEL_VERIFIED"
-          else
-            # Trace may return 404 through SOCKS5 even when the proxy is
-            # working. The real proof is the streaming test below.
-            echo "WARP_PROXY_LIVE (trace not verifiable, streaming test will confirm)"
-          fi
-
-      - name: Run /p streaming diagnostic through wireproxy
+          # The server's ensureWarp() will:
+          #   1. Detect wgcf + wireproxy already downloaded in deps/warp/
+          #   2. Register WARP + generate WireGuard config
+          #   3. Start wireproxy as SOCKS5 on 127.0.0.1:40000
+          #   4. Verify the tunnel
+          #   5. yt-dlp routes through it for /stream/:key
+          echo "=== Running full streaming diagnostic (server auto-provisions WARP) ==="
+          node test/p-diagnostic.mjs
         env:
           YTDLP_PROXY: socks5://127.0.0.1:40000
         run: node test/p-diagnostic.mjs
