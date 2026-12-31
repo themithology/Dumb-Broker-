@@ -60,6 +60,20 @@ jobs:
           echo "bgutil sidecar did not become ready"
           docker logs bgutil
           exit 1
+      - name: Diagnose yt-dlp + plugin + sidecar
+        run: |
+          {
+            echo "=== plugin check ==="
+            yt-dlp --version
+            yt-dlp --list-plugins 2>&1 | grep -i youtubepot || echo "NO youtubepot plugin listed"
+            echo "=== sidecar direct probe ==="
+            curl -sf http://127.0.0.1:4416/ping && echo " (ping ok)" || echo "ping failed"
+            echo "=== yt-dlp verbose test ==="
+            yt-dlp --no-playlist --no-warnings -J \
+              --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" \
+              --print "%(title)s" \
+              "https://www.youtube.com/watch?v=dQw4w9WgXcQ" 2>&1 | head -40 || true
+          } | tee trailer-diag-results.txt
       - name: Run live trailer streaming test
         env:
           POT_PROVIDER_URL: http://127.0.0.1:4416
@@ -72,7 +86,7 @@ jobs:
         run: |
           git config user.name "ci-probe"
           git config user.email "ci@probe.local"
-          git add trailer-live-results.txt
+          git add trailer-live-results.txt trailer-diag-results.txt
           git commit -m "trailer-live results" || echo "no changes"
           git fetch origin arena/32caeabc-dumb-broker
           git rebase origin/arena/32caeabc-dumb-broker
