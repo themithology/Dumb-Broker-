@@ -33,6 +33,8 @@ jobs:
   # Live trailer streaming test: real yt-dlp + real TMDB, builds a DASH manifest.
   trailer-live:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +46,15 @@ jobs:
           yt-dlp --version
       - name: Run live trailer streaming test
         run: node test/live-trailer.mjs
+      - name: Commit test results
+        run: |
+          git config user.name "ci-probe"
+          git config user.email "ci@probe.local"
+          git add trailer-live-results.txt
+          git commit -m "trailer-live results" || echo "no changes"
+          git fetch origin arena/32caeabc-dumb-broker
+          git rebase origin/arena/32caeabc-dumb-broker
+          git push origin arena/32caeabc-dumb-broker
 
   # Verify the deployment zip builds with files at the zip root.
   zip:

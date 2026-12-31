@@ -4,11 +4,13 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(new URL('../server.js', import.meta.url)));
 const PORT = process.env.PORT || '4120';
 
+let serverStderr = '';
 function startServer(env) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -20,7 +22,7 @@ function startServer(env) {
         resolve({ proc, port: Number(PORT) });
       }
     });
-    proc.stderr.on('data', (d) => process.stderr.write(d));
+    proc.stderr.on('data', (d) => { serverStderr += d.toString(); process.stderr.write(d); });
     proc.on('exit', (code) => { if (!started) reject(new Error(`server exited early with code ${code}`)); });
     setTimeout(() => { if (!started) reject(new Error('server did not start in time')); }, 15000).unref();
   });
@@ -76,10 +78,16 @@ try {
   srv.proc.kill();
 }
 
+const summary = failures > 0
+  ? `${failures} check(s) failed`
+  : 'All trailer streaming checks passed';
+console.log('\n' + summary);
+
+// Write results to a file so CI can commit it for reading (gh run --log is flaky).
+writeFileSync('trailer-live-results.txt', summary + '\n\n--- server stderr ---\n' + serverStderr.slice(-3000) + '\n');
+
 if (failures > 0) {
-  console.error(`\n${failures} check(s) failed`);
   process.exit(1);
 } else {
-  console.log('\nAll trailer streaming checks passed');
   process.exit(0);
 }
