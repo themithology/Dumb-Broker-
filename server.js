@@ -381,9 +381,12 @@ function pickBest(trailers) {
 async function findPlayableTrailer(trailers) {
   const ytTrailers = trailers.filter((t) => t.site === 'youtube' && t.key);
   for (const t of ytTrailers) {
-    // Try downloading — yt-dlp's curl_cffi (with Chrome impersonation) can
-    // actually fetch the video, while Node.js fetch gets 206 with 0 bytes.
-    // A successful download is the real test of playability.
+    // 1. Try embed-page extraction — URLs may not be IP-bound.
+    const embed = await embedExtract(t.key);
+    if (embed && embed.formats.length > 0) {
+      return t;
+    }
+    // 2. Fall back to yt-dlp download.
     const result = await ytdlDownload(t.key);
     if (!result.error && result.path) {
       return t;
@@ -487,6 +490,84 @@ function runYtDlp(key, playerClient) {
       resolve({ stdout: s, stderr: e, code });
     });
   });
+}
+
+// Extract streaming URLs from the YouTube embed page (youtube.com/embed/:key).
+// This is a completely different path from yt-dlp: the embed page is
+// designed for embedding on ANY website — including datacenter-hosted ones.
+// Its streaming URLs may not be IP-bound like the watch page / yt-dlp URLs.
+// Returns { formats, client: 'embed' } or null if the page is bot-checked
+// or the URLs don't work.
+async function embedExtract(key) {
+  const url = `https://www.youtube.com/embed/${key}`;
+  const browserUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': browserUA, 'Accept-Language': 'en-US,en;q=0.9' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+
+    // Extract ytInitialPlayerResponse JSON from the HTML.
+    // Use brace-counting to find the full JSON object (it can be large
+    // and contain nested objects with } characters).
+    const startIdx = html.indexOf('ytInitialPlayerResponse');
+    if (startIdx === -1) return null;
+    const eqIdx = html.indexOf('=', startIdx);
+    if (eqIdx === -1) return null;
+    let i = html.indexOf('{', eqIdx);
+    if (i === -1) return null;
+    let depth = 0, inStr = false, escape = false;
+    let endIdx = -1;
+    for (; i < html.length; i++) {
+      const c = html[i];
+      if (escape) { escape = false; continue; }
+      if (c === '\\') { escape = true; continue; }
+      if (c === '"') { inStr = !inStr; continue; }
+      if (inStr) continue;
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) { endIdx = i; break; } }
+    }
+    if (endIdx === -1) return null;
+    const jsonStr = html.slice(i, endIdx + 1);
+    let data;
+    try { data = JSON.parse(jsonStr); } catch { return null; }
+
+    // Check playability — if blocked, streamingData will be empty or absent.
+    const ps = data.playabilityStatus;
+    if (ps && ps.status && ps.status !== 'OK') {
+      console.error(`[embed] ${key}: playabilityStatus=${ps.status} — ${ps.reason || ''}`);
+      return null;
+    }
+
+    const streamingData = data.streamingData;
+    if (!streamingData) return null;
+
+    const formats = [...(streamingData.adaptiveFormats || []), ...(streamingData.formats || [])]
+      .filter((f) => f.url && f.mimeType && f.mimeType.startsWith('video'));
+
+    if (formats.length === 0) {
+      console.error(`[embed] ${key}: no streaming URLs in embed page`);
+      return null;
+    }
+
+    // Test the first format URL — does it actually return video data?
+    const testUrl = formats[0].url;
+    const testRes = await fetch(testUrl, {
+      headers: { 'User-Agent': browserUA, 'Range': 'bytes=0-4095' },
+      signal: AbortSignal.timeout(10000),
+    });
+    const testBuf = Buffer.from(await testRes.arrayBuffer());
+    console.error(`[embed] ${key}: ${formats.length} format(s), test status=${testRes.status}, bytes=${testBuf.length}`);
+    if ((testRes.status === 206 || testRes.status === 200) && testBuf.length > 100) {
+      return { formats, client: 'embed' };
+    }
+    return null;
+  } catch (e) {
+    console.error(`[embed] ${key}: error: ${e.message}`);
+    return null;
+  }
 }
 
 // Download a YouTube video to a temp file using yt-dlp. yt-dlp uses curl_cffi
@@ -826,17 +907,97 @@ async function handleSegment(req, res, u) {
   }
 }
 
-// Serve a downloaded MP4 file with HTTP range support. yt-dlp downloads the
-// video to a temp file (its curl_cffi + Chrome impersonation bypasses
-// YouTube's TLS-level bot detection, which Node.js fetch cannot). We then
-// serve the file directly — the browser's <video> tag handles range requests
+// Download a YouTube video using streaming URLs from the embed page.
+// If embed URLs aren't IP-bound (unlike yt-dlp's VIP URLs), Node.js fetch
+// can download them directly. Uses Range requests in 1MB chunks to avoid
+// loading the whole video into memory.
+async function embedDownload(key) {
+  const embed = await embedExtract(key);
+  if (!embed) return { error: 'embed extraction failed' };
+  const formats = embed.formats;
+  const outPath = path.join(DOWNLOAD_DIR, `${key}.mp4`);
+  if (!existsSync(DOWNLOAD_DIR)) mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const browserUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+  // Pick the best format. Prefer progressive (video+audio in one file).
+  const progressive = formats.filter((f) => f.mimeType && f.mimeType.includes('video') && f.mimeType.includes('audio'));
+  const videoOnly = formats.filter((f) => f.mimeType && f.mimeType.includes('video'));
+  const best = progressive[0] || videoOnly[0] || formats[0];
+  if (!best || !best.url) return { error: 'no downloadable format' };
+
+  console.error(`[embed-dl] ${key}: downloading via embed (${best.itag || 'unknown'})`);
+
+  try {
+    // Get total size from Content-Range header.
+    const headRes = await fetch(best.url, {
+      headers: { 'User-Agent': browserUA, 'Range': 'bytes=0-0' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (headRes.status !== 206 && headRes.status !== 200) {
+      return { error: `embed download HTTP ${headRes.status}` };
+    }
+    const cr = headRes.headers.get('content-range');
+    const cl = headRes.headers.get('content-length');
+    let totalSize = 0;
+    if (cr) {
+      const m = /\/(\d+)$/.exec(cr);
+      if (m) totalSize = parseInt(m[1], 10);
+    } else if (cl) {
+      totalSize = parseInt(cl, 10);
+    }
+    if (!totalSize) totalSize = 50 * 1024 * 1024;
+
+    console.error(`[embed-dl] ${key}: total size ~${totalSize}B`);
+
+    // Download in 1MB chunks using Range requests.
+    const ws = createWriteStream(outPath);
+    const chunkSize = 1048576;
+    let downloaded = 0;
+    const t0 = Date.now();
+    while (downloaded < totalSize) {
+      const end = Math.min(downloaded + chunkSize - 1, totalSize - 1);
+      const chunkRes = await fetch(best.url, {
+        headers: { 'User-Agent': browserUA, 'Range': `bytes=${downloaded}-${end}` },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (chunkRes.status !== 206 && chunkRes.status !== 200) {
+        ws.destroy();
+        return { error: `embed chunk HTTP ${chunkRes.status} at byte ${downloaded}` };
+      }
+      const buf = Buffer.from(await chunkRes.arrayBuffer());
+      ws.write(buf);
+      downloaded += buf.length;
+      if (Date.now() - t0 > 120000) { ws.destroy(); return { error: 'embed download timeout' }; }
+    }
+    await new Promise((resolve, reject) => { ws.end(resolve); ws.on('error', reject); });
+
+    const stat = statSync(outPath);
+    if (stat.size < 1000) return { error: 'embed download too small' };
+    const entry = { path: outPath, size: stat.size, ts: Date.now() };
+    DOWNLOAD_CACHE.set(`dl:${key}`, entry);
+    console.error(`[embed-dl] ${key}: downloaded ${stat.size}B`);
+    return entry;
+  } catch (e) {
+    return { error: `embed download failed: ${e.message}` };
+  }
+}
+
+// Serve a downloaded MP4 file with HTTP range support. The server tries
+// embed-page extraction first (URLs may not be IP-bound), then falls back
+// to yt-dlp download. The browser's <video> tag handles range requests
 // natively, so no DASH/segment proxy is needed.
 async function handleStream(req, res, u, key) {
   // SSRF guard: only allow valid video key characters.
   if (!/^[\w-]{6,20}$/.test(key)) return send(res, 400, { error: 'invalid key' });
 
   try {
-    const result = await ytdlDownload(key);
+    // 1. Try embed-page extraction + download (URLs may not be IP-bound).
+    let result = await embedDownload(key);
+    if (result.error) {
+      console.error(`[stream] embed download failed for ${key}: ${result.error}`);
+      // 2. Fall back to yt-dlp download.
+      result = await ytdlDownload(key);
+    }
     if (result.error) return send(res, 502, { error: result.error, key });
     const filePath = result.path;
     if (!existsSync(filePath)) return send(res, 404, { error: 'file not found', key });
