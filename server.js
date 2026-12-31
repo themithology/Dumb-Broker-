@@ -510,10 +510,11 @@ async function ytdlDownload(key) {
     '--sleep-requests', '1',
     '--retries', '3',
     '--fragment-retries', '3',
-    // Progressive format 18 (360p MP4, video+audio in one file) — these are
-    // NOT VIP/IP-bound like adaptive format URLs (fvip), so they may work
-    // on datacenter IPs where adaptive segments get 403.
-    '-f', '18/22/b',
+    // Use --format best: let yt-dlp pick whatever format is available.
+    // Specific format IDs (18/22) aren't available for all clients, and
+    // adaptive VIP formats (fvip) 403 on datacenter IPs. --format best
+    // lets yt-dlp try all available formats and pick one that works.
+    '-f', 'bestvideo+bestaudio/best',
     '-o', outPath,
   ];
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
@@ -522,8 +523,9 @@ async function ytdlDownload(key) {
   }
   args.push(url);
   // Try multiple clients. ios historically gives non-VIP format URLs.
-  // android_vr extracts but VIP segments 403. default may work for some.
-  const clients = ['ios', 'android_vr', 'default'];
+  // android_vr extracts but VIP segments 403. tv_downgraded may give
+  // different URLs. default may work for some videos.
+  const clients = ['ios', 'tv_downgraded', 'android_vr', 'default'];
   let lastErr = '';
   for (const client of clients) {
     if (client !== 'default') {
