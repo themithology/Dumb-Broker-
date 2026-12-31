@@ -2,11 +2,9 @@
 // Starts the real server (self-provisioned yt-dlp + bgutil-pot), then walks
 // the entire chain a browser would walk:
 //   1. GET /p/550        -> does the player HTML load?
-//   2. GET /t/550        -> get a real YouTube key + stream_url
-//   3. GET /y/:key       -> fetch the DASH MPD, inspect every Representation
-//   4. GET /y?u=<seg>    -> fetch a real segment through the proxy, check
-//                            that it returns binary video bytes, not HTML/error
-//   5. Validate the MPD structure dash.js expects
+//   2. GET /t/550        -> get a real YouTube key
+//   3. GET /stream/:key  -> triggers yt-dlp download, serves MP4 with range
+//   4. Range request     -> verify 206 + binary video bytes
 // Writes a full report to /p-diagnostic-results.txt.
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -70,7 +68,7 @@ const srv = await startServer({
 });
 
 try {
-  log('=== /p black-screen diagnostic ===\n');
+  log('=== /p black-screen diagnostic (download-to-file) ===\n');
   log('Waiting for self-provisioning...');
   await waitForProvision(srv.proc);
   log('Provisioning done.\n');
@@ -84,6 +82,8 @@ try {
   log(`  body length: ${pBody.length}`);
   if (pRes.status === 200) {
     log('  ✓ player HTML loads');
+    log(`  has video element: ${pBody.includes('video')}`);
+    log(`  has /stream/ URL: ${pBody.includes('/stream/')}`);
   } else {
     fail(`/p/550 returned ${pRes.status}`);
     log(`  body: ${pBody.slice(0, 500)}`);
@@ -100,151 +100,80 @@ try {
   log(`  player_url: ${best.player_url || '(none)'}`);
   const key = best.key;
   if (!key) {
-    // fall back to a known-good key so we can still test the MPD/segment chain
-    log('  No trailer key from TMDB — falling back to dQw4w9WgXcQ for MPD/segment test');
+    log('  No trailer key from TMDB — falling back to dQw4w9WgXcQ for stream test');
     log(`  (TMDB body: ${JSON.stringify(tBody).slice(0, 300)})`);
   }
   const testKey = key || 'dQw4w9WgXcQ';
 
-  // 3. /y/:key — MPD manifest
-  log(`\n--- Step 3: GET /y/${testKey} (DASH MPD) ---`);
-  const yRes = await fetch(`http://127.0.0.1:${srv.port}/y/${testKey}`);
-  const mpd = await yRes.text();
-  log(`  status: ${yRes.status}`);
-  log(`  content-type: ${yRes.headers.get('content-type')}`);
-  log(`  body length: ${mpd.length}`);
-  if (yRes.status === 200) {
-    log('  ✓ MPD returned');
-    log(`  has <MPD: ${mpd.includes('<MPD')}`);
-    log(`  has Representation: ${mpd.includes('<Representation')}`);
-    log(`  has proxied /y?u=: ${mpd.includes('/y?u=')}`);
-    log(`  has m3u8 (BAD): ${mpd.includes('.m3u8')}`);
-    log(`  has hls_playlist (BAD): ${mpd.includes('hls_playlist')}`);
+  // 3. /stream/:key — yt-dlp download + serve
+  log(`\n--- Step 3: GET /stream/${testKey} (download + serve) ---`);
+  log('  This triggers yt-dlp to download the video (may take 10-60s)...');
+  const t0 = Date.now();
+  const sRes = await fetch(`http://127.0.0.1:${srv.port}/stream/${testKey}`);
+  const elapsed = Date.now() - t0;
+  log(`  status: ${sRes.status} (${elapsed}ms)`);
+  log(`  content-type: ${sRes.headers.get('content-type')}`);
+  log(`  content-length: ${sRes.headers.get('content-length')}`);
+  log(`  accept-ranges: ${sRes.headers.get('accept-ranges')}`);
 
-    // Report which player client the server used to extract formats.
-    const clientMatch = mpd.match(/<!-- client: ([^>]+) -->/);
-    if (clientMatch) {
-      log(`  player client used: ${clientMatch[1]}`);
+  if (sRes.status === 200) {
+    // Read just the first 512KB to verify it's video data
+    const reader = sRes.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (total < 524288) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
     }
+    await reader.cancel();
+    const segBuf = Buffer.concat(chunks);
+    log(`  bytes read: ${segBuf.length}`);
+    log(`  body hex head: ${segBuf.slice(0, 32).toString('hex')}`);
 
-    // Extract all BaseURL URLs (decode HTML entities first — XML escapes &)
-    const baseUrls = [...mpd.matchAll(/<BaseURL>(.*?)<\/BaseURL>/g)]
-      .map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"'));
-    log(`\n  BaseURL count: ${baseUrls.length}`);
-    baseUrls.forEach((u, i) => {
-      log(`  [${i}] ${u}`);
-    });
-
-    // Check for any non-https URLs
-    const nonHttps = baseUrls.filter((u) => !u.startsWith('http://'));
-    // In CI, http://127.0.0.1 is expected (local test). On the deployed site
-    // these should all be https://.
-    log(`\n  non-https count: ${baseUrls.length - nonHttps.length} (expected http in CI local test)`);
-
-    // 4. Fetch a real segment through the proxy
-    if (baseUrls.length > 0) {
-      // Fetch the full BaseURL directly — it already contains ?u=, &ua=,
-      // &origin=, &referer= all encoded. This is exactly what dash.js does.
-      const proxyUrl = new URL(baseUrls[0]);
-      const decoded = proxyUrl.searchParams.get('u') || '';
-      const uaParam = proxyUrl.searchParams.get('ua') || '';
-      const originParam = proxyUrl.searchParams.get('origin') || '';
-      const refererParam = proxyUrl.searchParams.get('referer') || '';
-      log(`\n--- Step 4: GET /y?u= (first segment through proxy) ---`);
-      log(`  upstream URL: ${decoded.slice(0, 120)}...`);
-      log(`  UA param: ${uaParam ? uaParam.slice(0, 60) + '...' : '(empty)'}`);
-      log(`  Origin param: ${originParam || '(empty)'}`);
-      log(`  Referer param: ${refererParam || '(empty)'}`);
-      const segRes = await fetch(baseUrls[0], {
-        headers: { 'Range': 'bytes=0-4095' },
-      });
-      const segBuf = Buffer.from(await segRes.arrayBuffer());
-      log(`  proxy status: ${segRes.status}`);
-      log(`  proxy content-type: ${segRes.headers.get('content-type')}`);
-      log(`  proxy content-length: ${segRes.headers.get('content-length')}`);
-      log(`  body bytes: ${segBuf.length}`);
-      log(`  body hex head: ${segBuf.slice(0, 32).toString('hex')}`);
-      log(`  body as text head: ${segBuf.slice(0, 120).toString('utf8')}`);
-
-      // 4b. Direct fetch comparison — bypass the proxy, hit YouTube directly
-      // with the same headers the proxy/probe uses. Tests both small and large
-      // Range, with and without User-Agent, to pinpoint the 403 trigger.
-      log(`\n--- Step 4b: Direct fetch (bypass proxy) ---`);
-      const DIAG_UA = 'subtitles-api/1.0 (+https://github.com/)';
-      // Test 1: small Range, no UA (what the diagnostic did before)
-      const t1 = await fetch(decoded, {
-        headers: { 'Range': 'bytes=0-4095' },
-        signal: AbortSignal.timeout(10000),
-      });
-      const t1Buf = Buffer.from(await t1.arrayBuffer());
-      log(`  [1] small Range, no UA:       status=${t1.status}, bytes=${t1Buf.length}`);
-      // Test 2: large Range, no UA
-      const t2 = await fetch(decoded, {
-        headers: { 'Range': 'bytes=0-1048575' },
-        signal: AbortSignal.timeout(10000),
-      });
-      const t2Buf = Buffer.from(await t2.arrayBuffer());
-      log(`  [2] large Range, no UA:       status=${t2.status}, bytes=${t2Buf.length}`);
-      // Test 3: large Range, with UA (matches probe)
-      const t3 = await fetch(decoded, {
-        headers: { 'User-Agent': DIAG_UA, 'Range': 'bytes=0-1048575' },
-        signal: AbortSignal.timeout(10000),
-      });
-      const t3Buf = Buffer.from(await t3.arrayBuffer());
-      log(`  [3] large Range, with UA:     status=${t3.status}, bytes=${t3Buf.length}`);
-      // Test 4: no Range, with UA
-      const t4 = await fetch(decoded, {
-        headers: { 'User-Agent': DIAG_UA },
-        signal: AbortSignal.timeout(10000),
-      });
-      const t4Buf = Buffer.from(await t4.arrayBuffer());
-      log(`  [4] no Range, with UA:        status=${t4.status}, bytes=${t4Buf.length}`);
-      if (t3.status === 206) {
-        log('  ✓ UA + large Range works — proxy must match these headers exactly');
-      } else if (t4.status === 206) {
-        log('  ✓ UA + no Range works — Range header itself triggers 403');
-      } else {
-        log(`  ? All direct fetches failed — URL may be IP-bound or stale`);
-      }
-
-      // Check if it's HTML (error page) vs binary video
-      if (segBuf.slice(0, 1).toString() === '<' || segBuf.toString('utf8', 0, 50).includes('<!DOCTYPE') || segBuf.toString('utf8', 0, 50).includes('<html')) {
-        fail('segment returned HTML, not binary video');
-        log(`  full body: ${segBuf.toString('utf8', 0, 800)}`);
-      } else if (segBuf.length < 100) {
-        fail(`segment too small (${segBuf.length} bytes)`);
-      } else {
-        log('  ✓ segment returns binary data');
-        // Check for fMP4 init segment markers
-        const hex = segBuf.toString('hex');
-        log(`  has 'moof' box: ${segBuf.includes('moof')}`);
-        log(`  has 'ftyp' box: ${segBuf.includes('ftyp')}`);
-        log(`  has 'mdat' box: ${segBuf.includes('mdat')}`);
-      }
+    // Check for MP4 markers (ftyp box)
+    const hasFtyp = segBuf.includes('ftyp');
+    log(`  has 'ftyp' box: ${hasFtyp}`);
+    if (hasFtyp) {
+      log('  ✓ STREMING WORKS — returns valid MP4 data');
+    } else if (segBuf.length > 100) {
+      log('  ? returns data but no ftyp box — may be a different format');
+    } else {
+      fail('stream returned too few bytes');
     }
+  } else if (sRes.status === 502) {
+    const errBody = await sRes.text();
+    log(`  error body: ${errBody.slice(0, 500)}`);
+    fail(`/stream/${testKey} returned 502`);
   } else {
-    fail(`/y/${testKey} returned ${yRes.status}`);
-    log(`  body: ${mpd.slice(0, 500)}`);
+    const errBody = await sRes.text();
+    log(`  error body: ${errBody.slice(0, 500)}`);
+    fail(`/stream/${testKey} returned ${sRes.status}`);
   }
 
-  // 5. MPD structure validation (what dash.js needs)
-  log('\n--- Step 5: MPD structure validation ---');
-  if (yRes.status === 200) {
-    const checks = [
-      ['has xmlns', mpd.includes('urn:mpeg:dash:schema:mpd:2011')],
-      ['has <Period>', mpd.includes('<Period>')],
-      ['has AdaptationSet', mpd.includes('<AdaptationSet')],
-      ['has SegmentBase', mpd.includes('<SegmentBase')],
-      ['has Initialization range', mpd.includes('Initialization')],
-      ['has bandwidth attribute', /bandwidth="\d+"/.test(mpd)],
-      ['has codecs attribute', /codecs="[^"]+"/.test(mpd)],
-      ['video AdaptationSet present', /mimeType="video\/mp4"/.test(mpd)],
-      ['audio AdaptationSet present', /mimeType="audio\/mp4"/.test(mpd)],
-    ];
-    for (const [name, cond] of checks) {
-      if (cond) log(`  ✓ ${name}`);
-      else fail(`missing ${name}`);
-    }
+  // 4. Range request — verify 206 with Content-Range
+  log(`\n--- Step 4: Range request on /stream/${testKey} ---`);
+  const rRes = await fetch(`http://127.0.0.1:${srv.port}/stream/${testKey}`, {
+    headers: { 'Range': 'bytes=0-4095' },
+  });
+  log(`  status: ${rRes.status}`);
+  log(`  content-range: ${rRes.headers.get('content-range')}`);
+  log(`  content-length: ${rRes.headers.get('content-length')}`);
+  const rBuf = Buffer.from(await rRes.arrayBuffer());
+  log(`  bytes: ${rBuf.length}`);
+  if (rRes.status === 206 && rBuf.length > 100) {
+    log('  ✓ Range request returns 206 with video data');
+  } else {
+    fail(`Range request returned ${rRes.status} (${rBuf.length} bytes)`);
+  }
+
+  // 5. Check if /p page would actually work end-to-end
+  log('\n--- Step 5: End-to-end check ---');
+  if (pRes.status === 200 && sRes.status === 200) {
+    log('  ✓ /p loads AND /stream returns video — player should work');
+  } else {
+    fail('End-to-end chain broken');
   }
 
 } catch (e) {
