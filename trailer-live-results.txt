@@ -1,7 +1,7 @@
 All trailer streaming checks passed
 
 --- config ---
-POT_PROVIDER_URL=http://127.0.0.1:4416
+POT_PROVIDER_URL=(empty)
 
 --- checks ---
   ✓ /t/550 returns 200
