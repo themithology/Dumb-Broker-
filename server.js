@@ -1626,8 +1626,9 @@ async function provisionDeps() {
       }
     } catch {
       console.log(`[provision]  Starting bgutil-pot sidecar on port 4416...`);
-      POT_PROCESS = spawn(CONFIG.BGUTIL_POT_PATH, ['server', '--host', '127.0.0.1', '--port', '4416'], {
+      POT_PROCESS = spawn(CONFIG.BGUTIL_POT_PATH, ['server', '--host', '127.0.0.1', '--port', '4416', '--verbose'], {
         stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, RUST_LOG: 'debug' },
       });
       POT_PROCESS.on('error', (e) => {
         console.warn(`[provision]  bgutil-pot spawn failed: ${e.message}`);
@@ -1636,8 +1637,22 @@ async function provisionDeps() {
       POT_PROCESS.stdout.on('data', (d) => process.stdout.write(`[bgutil] ${d}`));
       POT_PROCESS.stderr.on('data', (d) => process.stderr.write(`[bgutil] ${d}`));
       POT_PROCESS.on('exit', (code) => {
-        console.warn(`[provision]  bgutil-pot exited with code ${code}`);
+        console.warn(`[provision]  bgutil-pot exited with code ${code} — restarting in 3s...`);
         POT_PROCESS = null;
+        setTimeout(() => {
+          if (!POT_PROCESS && existsSync(CONFIG.BGUTIL_POT_PATH)) {
+            POT_PROCESS = spawn(CONFIG.BGUTIL_POT_PATH, ['server', '--host', '127.0.0.1', '--port', '4416', '--verbose'], {
+              stdio: ['ignore', 'pipe', 'pipe'],
+              env: { ...process.env, RUST_LOG: 'debug' },
+            });
+            POT_PROCESS.stdout.on('data', (d) => process.stdout.write(`[bgutil] ${d}`));
+            POT_PROCESS.stderr.on('data', (d) => process.stderr.write(`[bgutil] ${d}`));
+            POT_PROCESS.on('exit', (code) => {
+              console.warn(`[provision]  bgutil-pot exited again with code ${code}`);
+              POT_PROCESS = null;
+            });
+          }
+        }, 3000);
       });
       // Wait for sidecar to be ready
       for (let i = 0; i < 30; i++) {
