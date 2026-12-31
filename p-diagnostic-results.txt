@@ -25,47 +25,87 @@ FAIL: /p/550 returned 500
 
 --- Step 3: GET /stream/dQw4w9WgXcQ (download + serve) ---
   This triggers yt-dlp to download the video (may take 10-60s)...
-  status: 500 (969ms)
+  status: 502 (1595ms)
   content-type: application/json; charset=utf-8
   content-length: null
   accept-ranges: null
   error body: {
-  "error": "stream failed: code is not defined",
+  "error": "\nUsage: yt-dlp [OPTIONS] URL [URL...]\n\nyt-dlp: error: You must provide at least one URL.\nType yt-dlp --help to see a list of all options.\n",
   "key": "dQw4w9WgXcQ"
 }
-FAIL: /stream/dQw4w9WgXcQ returned 500
+FAIL: /stream/dQw4w9WgXcQ returned 502
 
 --- Step 4: Range request on /stream/dQw4w9WgXcQ ---
-  status: 500
+  status: 502
   content-range: null
   content-length: null
-  bytes: 75
-FAIL: Range request returned 500 (75 bytes)
+  bytes: 184
+FAIL: Range request returned 502 (184 bytes)
 
 --- Step 5: End-to-end check ---
 FAIL: End-to-end chain broken
 
 === /server stderr (last 2000 chars) ===
-parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for dfeUzm6KF4g: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for tiWCNtGDGEY: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for BdJKm16Co6M: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+ 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading BdJKm16Co6M via android_vr...
+[dl] BdJKm16Co6M via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading BdJKm16Co6M via default...
+[dl] BdJKm16Co6M via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading 5KIPwyro8P4 via android_vr...
+[dl] 5KIPwyro8P4 via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading 5KIPwyro8P4 via default...
+[dl] 5KIPwyro8P4 via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
 [dl] downloading dQw4w9WgXcQ via android_vr...
+[dl] dQw4w9WgXcQ via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading dQw4w9WgXcQ via default...
+[dl] dQw4w9WgXcQ via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
 [dl] downloading dQw4w9WgXcQ via android_vr...
+[dl] dQw4w9WgXcQ via android_vr failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
+[dl] downloading dQw4w9WgXcQ via default...
+[dl] dQw4w9WgXcQ via default failed (code 2): 
+Usage: yt-dlp [OPTIONS] URL [URL...]
+
+yt-dlp: error: You must provide at least one URL.
+Type yt-dlp --help to see a list of all options.
+
 
