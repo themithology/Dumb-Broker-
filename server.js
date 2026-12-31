@@ -72,6 +72,12 @@ const CONFIG = {
   // bot-check IP blocks on datacenter IPs). Optional — leave empty if
   // not needed.
   YTDLP_COOKIES: process.env.YTDLP_COOKIES || '',
+  // Proxy for yt-dlp requests (SOCKS5 or HTTP). This is the most reliable
+  // fix for YouTube's datacenter-IP bot-check: route through Cloudflare
+  // WARP (free, YouTube doesn't block Cloudflare IPs) or a residential
+  // proxy. Example: socks5://127.0.0.1:1080 (wireproxy/WARP) or
+  // http://user:pass@host:port (residential proxy). Leave empty for no proxy.
+  YTDLP_PROXY: process.env.YTDLP_PROXY || '',
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -397,26 +403,38 @@ const YT_CACHE = makeCache(60 * 60 * 1000); // yt-dlp responses, 1h (URLs expire
 
 // Run yt-dlp to extract the adaptive format URLs for a YouTube video key.
 // yt-dlp needs the bgutil PO-token sidecar for YouTube's attestation wall.
-// Player clients that don't require PO tokens (per the yt-dlp PO Token Guide).
+// Player client ladder. Order matters:
+// 1. web_embedded — designed for embedding videos in web pages (our exact
+//    use case). No PO token required, returns simple non-DRM segment URLs.
+// 2. tv_downgraded — no PO token required, downgraded TV client.
+// 3. android_vr — no PO token required, but VIP format URLs that may 403
+//    at the segment level on datacenter IPs.
+// 4. default — web client with POT provider (most likely bot-checked).
 // YouTube applies bot checks differently per client — a video blocked on
-// `web` may load on `tv_downgraded` or `android_vr`. We try each in order,
-// then fall back to the default web client (which uses the POT provider).
-const YT_CLIENT_LADDER = ['tv_downgraded', 'android_vr', 'web_embedded', 'default'];
+// one may load on another.
+const YT_CLIENT_LADDER = ['web_embedded', 'tv_downgraded', 'android_vr', 'default'];
 
 // User-Agent per player client. Format URLs are signed for the client that
 // extracted them — the segment proxy MUST send the matching UA or YouTube
 // returns 403. These are the UAs yt-dlp itself uses per client.
 const YT_CLIENT_UA = {
+  web_embedded: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
   tv_downgraded: 'Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15',
   android_vr: 'com.google.android.apps.youtube.vr.oculus/1.61.44 (Linux; U; Android 12; eureka-user Build/SQ3A.220605.009.A1) gzip',
-  web_embedded: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
   default: UA,
 };
 
 // Run yt-dlp once with a specific player client. Returns { stdout, stderr, code }.
 function runYtDlp(key, playerClient) {
   const url = `https://www.youtube.com/watch?v=${key}`;
-  const args = ['-J', '--no-playlist', '--no-warnings', '--no-cache', '--no-part'];
+  const args = ['-J', '--no-playlist', '--no-warnings', '--no-cache', '--no-part',
+    // TLS fingerprinting: makes requests look like real Chrome, bypassing
+    // YouTube's TLS-level bot detection (datacenter IPs get flagged on
+    // TLS JA3 fingerprint before any player client is even tried).
+    '--impersonate', 'chrome',
+    // Slow down requests to avoid triggering rate-limit bot checks.
+    '--sleep-requests', '1',
+  ];
   // Point yt-dlp at the provisioned plugin directory so it loads the POT provider.
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
   if (existsSync(pluginDir)) {
