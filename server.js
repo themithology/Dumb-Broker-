@@ -1663,10 +1663,7 @@ let POT_PROCESS = null;
 async function ensureWarp() {
   if (!CONFIG.YTDLP_PROXY) return; // WARP not configured — skip
 
-  const WARP_DEPS_DIR = path.join(CONFIG.DEPS_DIR, 'warp');
-  const WARP_DAEMON_BIN = '/bin/warp-svc';
-
-  // Helper: run a warp-cli command with --accept-tos
+  // Helper: run warp-cli with --accept-tos
   function warpCli(args, opts = {}) {
     return spawnSync('warp-cli', ['--accept-tos', ...args], {
       stdio: opts.stdio || 'pipe',
@@ -1674,11 +1671,11 @@ async function ensureWarp() {
     });
   }
 
-  // 1. Check if warp-cli is available.
-  let warpCheck = spawnSync('warp-cli', ['--accept-tos', 'status'], { stdio: 'pipe', timeout: 5000 });
+  // 1. Check if warp-cli is available (D-Bus + daemon must be running).
+  let warpCheck = warpCli(['status']);
   if (warpCheck.error || warpCheck.status !== 0) {
-    // warp-cli not found — try to auto-install via apt.
-    console.log('[warp] warp-cli not found — attempting auto-install...');
+    // warp-cli not found or daemon not running — try to auto-install WARP.
+    console.log('[warp] warp-cli not responding — attempting auto-install...');
 
     const installSteps = [
       'curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null',
@@ -1700,7 +1697,7 @@ async function ensureWarp() {
     }
 
     // Re-check after install
-    warpCheck = spawnSync('warp-cli', ['--accept-tos', 'status'], { stdio: 'pipe', timeout: 5000 });
+    warpCheck = warpCli(['status']);
     if (warpCheck.error || warpCheck.status !== 0) {
       console.warn('[warp] WARP could not be installed automatically.');
       console.warn('[warp] Manual install: apt install cloudflare-warp');
@@ -1708,35 +1705,57 @@ async function ensureWarp() {
     }
   }
 
-  // 2. Start the WARP daemon if not running (needed for SOCKS5 proxy).
-  //    The daemon binary is /bin/warp-svc (not cloudflare-warp).
-  let daemonRunning = false;
+  // 2. Start D-Bus + warp-svc if the daemon isn't responding.
+  //    warp-cli communicates with warp-svc via D-Bus system bus.
+  //    Without D-Bus, warp-cli can't control the daemon.
+  //    This sequence works on servers without systemd (panel servers, containers).
+
+  // Check if daemon is already running
+  let daemonReady = false;
   try {
-    const pgrep = spawnSync('pgrep', ['-f', 'warp-svc'], { stdio: 'pipe', timeout: 3000 });
-    daemonRunning = !pgrep.error && pgrep.status === 0;
+    const check = warpCli(['status'], { timeout: 5000 });
+    const out = (check.stdout || '').toString() + (check.stderr || '').toString();
+    daemonReady = !check.error && (check.status === 0 || out.includes('Connected') || out.includes('Disconnected'));
   } catch {}
-  if (!daemonRunning) {
-    console.log('[warp] WARP daemon not running — starting /bin/warp-svc...');
-    if (existsSync(WARP_DAEMON_BIN)) {
-      spawnSync('sudo', ['mkdir', '-p', '/var/log/cloudflare-warp'], { stdio: 'ignore' });
-      const daemon = spawn('sudo', [WARP_DAEMON_BIN], {
-        stdio: 'ignore',
-        detached: true,
-      });
-      daemon.unref();
-      console.log('[warp] WARP daemon starting...');
-      // Wait for daemon to be ready
-      for (let i = 0; i < 10; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const check = spawnSync('pgrep', ['-f', 'warp-svc'], { stdio: 'pipe', timeout: 3000 });
-        if (!check.error && check.status === 0) {
-          daemonRunning = true;
-          console.log('[warp] WARP daemon running');
-          break;
-        }
+
+  if (!daemonReady) {
+    console.log('[warp] warp-svc not responding — starting D-Bus + warp-svc...');
+
+    // Create /dev/net/tun if missing (needed for WireGuard interface)
+    const tunCheck = spawnSync('bash', ['-c', '[ -c /dev/net/tun ] && echo exists || echo missing'], { stdio: 'pipe' });
+    if ((tunCheck.stdout || '').toString().includes('missing')) {
+      console.log('[warp] /dev/net/tun missing — creating...');
+      spawnSync('sudo', ['bash', '-c', 'mkdir -p /dev/net && mknod /dev/net/tun c 10 200 && chmod 600 /dev/net/tun'], { stdio: 'ignore' });
+    }
+
+    // Start D-Bus system bus
+    console.log('[warp] Starting D-Bus system bus...');
+    spawnSync('sudo', ['bash', '-c', 'rm -f /run/dbus/pid /var/run/dbus/pid 2>/dev/null; mkdir -p /var/run/dbus; dbus-daemon --system --fork'], { stdio: 'ignore' });
+
+    // Start warp-svc daemon
+    console.log('[warp] Starting warp-svc daemon...');
+    spawnSync('sudo', ['bash', '-c', 'mkdir -p /var/log/cloudflare-warp'], { stdio: 'ignore' });
+    const daemonProc = spawn('sudo', ['bash', '-c', 'nohup warp-svc > /var/log/cloudflare-warp/daemon.log 2>&1 &'], {
+      stdio: 'ignore',
+      detached: true,
+    });
+    daemonProc.unref();
+
+    // Wait for warp-svc IPC to be ready (~5-10s)
+    console.log('[warp] Waiting for warp-svc IPC...');
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const check = warpCli(['status'], { timeout: 3000 });
+      const out = (check.stdout || '').toString() + (check.stderr || '').toString();
+      if (!check.error && (check.status === 0 || out.includes('Connected') || out.includes('Disconnected'))) {
+        daemonReady = true;
+        console.log(`[warp] warp-svc IPC ready after ${i + 1}s`);
+        break;
       }
-    } else {
-      console.warn(`[warp] WARP daemon binary not found at ${WARP_DAEMON_BIN}`);
+    }
+    if (!daemonReady) {
+      console.warn('[warp] warp-svc did not become ready. Check /var/log/cloudflare-warp/daemon.log');
+      return;
     }
   }
 
@@ -1748,8 +1767,7 @@ async function ensureWarp() {
     return;
   }
 
-  // 4. Not connected — configure proxy mode.
-  //    Order matters: register first, then proxy mode, then port, then connect.
+  // 4. Not connected — register, set proxy mode, connect.
   console.log('[warp] WARP installed but not connected — configuring...');
 
   // Register (ignore if already registered)

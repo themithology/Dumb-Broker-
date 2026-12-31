@@ -1,9 +1,10 @@
 name: warp-stream-test
 
 # Full end-to-end streaming test through Cloudflare WARP.
-# Installs WARP on the runner, configures proxy mode, then runs the
-# /p diagnostic which tests: /p -> /y/:key -> segment proxy.
-# Proves raw video streaming works through WARP (Cloudflare IP).
+# Installs WARP on the runner, starts D-Bus + warp-svc (no systemd on Actions
+# runners), configures proxy mode, then runs the /p diagnostic which tests:
+# /p -> /y/:key -> segment proxy. Proves raw video streaming works through
+# WARP (Cloudflare IP that YouTube doesn't block).
 on:
   workflow_dispatch:
   push:
@@ -23,42 +24,55 @@ jobs:
 
       - name: Install Cloudflare WARP
         run: |
-          # Detect Ubuntu codename dynamically (ubuntu-latest may be Noble or Jammy)
           CODENAME=$(. /etc/os-release && echo $VERSION_CODENAME)
           echo "Detected codename: $CODENAME"
-          # Add Cloudflare GPG key
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | \
             sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
-          # Add repo
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $CODENAME main" | \
             sudo tee /etc/apt/sources.list.d/cloudflare-client.list
-          # Install
           sudo apt-get update -qq
           sudo apt-get install -y -qq cloudflare-warp
 
-      - name: Configure WARP proxy mode
+      - name: Start D-Bus + warp-svc (no systemd on Actions runners)
         run: |
           set +e
           {
-            echo "=== WARP daemon startup ==="
-            # The WARP daemon binary is /bin/warp-svc (not cloudflare-warp)
-            DAEMON_BIN="/bin/warp-svc"
-            echo "daemon binary: $DAEMON_BIN"
-            if [ ! -f "$DAEMON_BIN" ]; then
-              echo "WARP_DAEMON_BINARY_NOT_FOUND"
-              dpkg -L cloudflare-warp 2>/dev/null | grep -E '(svc|daemon|warp)' | head -10
+            echo "=== Create /dev/net/tun if missing ==="
+            if [ ! -c /dev/net/tun ]; then
+              sudo mkdir -p /dev/net
+              sudo mknod /dev/net/tun c 10 200
+              sudo chmod 600 /dev/net/tun
+              echo "Created /dev/net/tun"
+            else
+              echo "/dev/net/tun already exists"
             fi
-            # Start the daemon (needs sudo, runs as root service)
+
+            echo "=== Start D-Bus system bus ==="
+            sudo rm -f /run/dbus/pid /var/run/dbus/pid 2>/dev/null
+            sudo mkdir -p /var/run/dbus
+            sudo dbus-daemon --system --fork 2>&1
+            echo "dbus-daemon exit: $?"
+
+            echo "=== Start warp-svc daemon ==="
             sudo mkdir -p /var/log/cloudflare-warp
-            sudo nohup "$DAEMON_BIN" > /var/log/cloudflare-warp/daemon.log 2>&1 &
-            sleep 3
-            if ! pgrep -f warp-svc > /dev/null; then
-              echo "WARP_DAEMON_NOT_RUNNING"
+            sudo nohup warp-svc > /var/log/cloudflare-warp/daemon.log 2>&1 &
+            sleep 10
+            echo "Waiting for warp-svc IPC..."
+            READY=0
+            for i in $(seq 1 30); do
+              if sudo warp-cli --accept-tos status >/dev/null 2>&1; then
+                echo "warp-svc IPC ready after $((10 + i))s"
+                READY=1
+                break
+              fi
+              sleep 1
+            done
+            if [ $READY -ne 1 ]; then
+              echo "WARP_DAEMON_NOT_READY"
               echo "=== daemon.log ==="
               sudo cat /var/log/cloudflare-warp/daemon.log 2>/dev/null
-            else
-              echo "WARP_DAEMON_RUNNING"
             fi
+
             echo "=== warp-cli registration new ==="
             sudo warp-cli --accept-tos registration new 2>&1
             echo "exit: $?"
@@ -79,11 +93,11 @@ jobs:
             curl -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace/ 2>&1
             echo "exit: $?"
           } | tee warp-config-debug.txt
-          # Fail only if daemon didn't start
-          if grep -q "WARP_DAEMON_NOT_RUNNING\|WARP_DAEMON_BINARY_NOT_FOUND" warp-config-debug.txt; then
+
+          if grep -q "WARP_DAEMON_NOT_READY" warp-config-debug.txt; then
             exit 1
           fi
-          echo "WARP configuration step completed — see warp-config-debug.txt"
+          echo "WARP daemon + proxy configured — see warp-config-debug.txt"
 
       - name: Run /p streaming diagnostic through WARP
         env:
