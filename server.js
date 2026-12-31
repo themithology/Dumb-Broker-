@@ -21,7 +21,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { spawn, spawnSync } from 'node:child_process';
 import { URL } from 'node:url';
-import { createWriteStream, createReadStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync, openSync, readSync, closeSync } from 'node:fs';
+import { createWriteStream, createReadStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -381,8 +381,11 @@ function pickBest(trailers) {
 async function findPlayableTrailer(trailers) {
   const ytTrailers = trailers.filter((t) => t.site === 'youtube' && t.key);
   for (const t of ytTrailers) {
-    const result = await ytdlExtract(t.key);
-    if (!result.error && result.formats.length > 0) {
+    // Try downloading — yt-dlp's curl_cffi (with Chrome impersonation) can
+    // actually fetch the video, while Node.js fetch gets 206 with 0 bytes.
+    // A successful download is the real test of playability.
+    const result = await ytdlDownload(t.key);
+    if (!result.error && result.path) {
       return t;
     }
   }
@@ -535,9 +538,9 @@ async function ytdlDownload(key) {
     if (client !== 'default') {
       args.splice(args.indexOf('--extractor-args'), 2);
     }
-    if (code === 0 && existsSync(outPath)) {
+    if (r.code === 0 && existsSync(outPath)) {
       const stat = statSync(outPath);
-      if (stat.size > 1000) {
+      if (stat.size > 0) {
         const entry = { path: outPath, size: stat.size, ts: Date.now() };
         DOWNLOAD_CACHE.set(cacheKey, entry);
         console.error(`[dl] ${key} downloaded: ${stat.size}B via ${client}`);

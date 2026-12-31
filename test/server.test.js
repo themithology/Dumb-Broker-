@@ -93,7 +93,22 @@ function startMockTmdb() {
 // mock googlevideo segment host. The server spawns this as `yt-dlp -J ...`.
 async function writeFakeYtDlp(segPort) {
   const file = path.join(ROOT, 'test', 'fake-yt-dlp.sh');
+  // When -o is passed (download mode), write a fake MP4 file and exit 0.
+  // Otherwise (extraction mode with -J), output JSON format list.
   const script = `#!/bin/sh
+case "\$*" in
+  *-o*)
+    # Download mode: find the arg after -o and write a fake MP4.
+    prev=""
+    for arg in "\$@"; do
+      if [ "\$prev" = "-o" ]; then
+        printf 'ftypisomfakevideodata' > "\$arg"
+        exit 0
+      fi
+      prev="\$arg"
+    done
+    ;;
+esac
 cat <<EOF
 {"formats":[
 {"itag":"137","url":"http://127.0.0.1:${segPort}/video-1080.mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"vbr":8000000,"ext":"mp4"},
