@@ -1,0 +1,26 @@
+[provision] Downloading yt-dlp + bgutil-pot for x86_64...
+[provision]  yt-dlp → /home/container/deps/yt-dlp (attempt 1/3)
+subtitles-api listening on 0.0.0.0:3000
+[info] upstream sources: http://127.0.0.1:1
+[warp] Setting up WARP proxy...
+[warp] Downloading wgcf...
+[warp] wgcf downloaded (/home/container/deps/warp/wgcf)
+[warp] Downloading wireproxy...
+[warp] wireproxy extracted (/home/container/deps/warp/wireproxy)
+[warp] WARP account registered (or already registered)
+[warp] Added [Socks5] section to wireproxy config
+[warp] Starting wireproxy on 127.0.0.1:40000...
+[warp] Waiting for WireGuard tunnel to establish...
+[provision]  yt-dlp verified (2026.12.12)
+[provision]  bgutil-pot → /home/container/deps/bgutil-pot
+[warp] WARP tunnel verified — yt-dlp routes through socks5://127.0.0.1:40000
+[provision]  plugin → /home/container/deps/plugins/bgutil-ytdlp-pot-provider
+[provision]  Starting bgutil-pot sidecar on port 4416...
+[bgutil] [2m2026-12-31T23:54:12.278395Z[0m [32m INFO[0m [2mbgutil_ytdlp_pot_provider::cli::server[0m[2m:[0m Starting POT server v0.8.1
+[bgutil] [2m2026-12-31T23:54:12.319310Z[0m [34mDEBUG[0m [2mbgutil_ytdlp_pot_provider::cli::server[0m[2m:[0m Parsed address: 127.0.0.1:4416
+[2m2026-12-31T23:54:12.319331Z[0m [32m INFO[0m [2mbgutil_ytdlp_pot_provider::cli::server[0m[2m:[0m POT server v0.8.1 listening on 127.0.0.1:4416
+[bgutil] [2m2026-12-31T23:54:13.276439Z[0m [34mDEBUG[0m [1mrequest[0m[1m{[0m[3mmethod[0m[2m=[0mGET [3muri[0m[2m=[0m/ping [3mversion[0m[2m=[0mHTTP/1.1[1m}[0m[2m:[0m [2mtower_http::trace::on_request[0m[2m:[0m started processing request
+[2m2026-12-31T23:54:13.276481Z[0m [34mDEBUG[0m [1mrequest[0m[1m{[0m[3mmethod[0m[2m=[0mGET [3muri[0m[2m=[0m/ping [3mversion[0m[2m=[0mHTTP/1.1[1m}[0m[2m:[0m [2mbgutil_ytdlp_pot_provider::server::handlers[0m[2m:[0m Ping response: uptime=0s, version=0.8.1
+[bgutil] [2m2026-12-31T23:54:13.276493Z[0m [34mDEBUG[0m [1mrequest[0m[1m{[0m[3mmethod[0m[2m=[0mGET [3muri[0m[2m=[0m/ping [3mversion[0m[2m=[0mHTTP/1.1[1m}[0m[2m:[0m [2mtower_http::trace::on_response[0m[2m:[0m finished processing request [3mlatency[0m[2m=[0m0 ms [3mstatus[0m[2m=[0m200
+[provision]  bgutil-pot sidecar ready at http://127.0.0.1:4416
+[info] yt-dlp ready (/home/container/deps/yt-dlp). PO-token sidecar: http://127.0.0.1:4416
