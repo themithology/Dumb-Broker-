@@ -1663,140 +1663,119 @@ let POT_PROCESS = null;
 async function ensureWarp() {
   if (!CONFIG.YTDLP_PROXY) return; // WARP not configured — skip
 
-  const WARP_DEB_URL = 'https://pkg.cloudflareclient.com/pool/jammy/main/c/cloudflare-warp';
   const WARP_DEPS_DIR = path.join(CONFIG.DEPS_DIR, 'warp');
+  const WARP_DAEMON_BIN = '/bin/warp-svc';
 
-  // 1. Check if warp-cli is already available.
-  const warpCheck = spawnSync('warp-cli', ['status'], { stdio: 'pipe', timeout: 5000 });
-  if (!warpCheck.error && warpCheck.status === 0) {
-    const statusOut = (warpCheck.stdout || '').toString();
-    if (statusOut.includes('Connected')) {
-      console.log(`[warp] WARP connected — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
+  // Helper: run a warp-cli command with --accept-tos
+  function warpCli(args, opts = {}) {
+    return spawnSync('warp-cli', ['--accept-tos', ...args], {
+      stdio: opts.stdio || 'pipe',
+      timeout: opts.timeout || 15000,
+    });
+  }
+
+  // 1. Check if warp-cli is available.
+  let warpCheck = spawnSync('warp-cli', ['--accept-tos', 'status'], { stdio: 'pipe', timeout: 5000 });
+  if (warpCheck.error || warpCheck.status !== 0) {
+    // warp-cli not found — try to auto-install via apt.
+    console.log('[warp] warp-cli not found — attempting auto-install...');
+
+    const installSteps = [
+      'curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null',
+      'echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && echo $VERSION_CODENAME) main" > /etc/apt/sources.list.d/cloudflare-client.list',
+      'apt-get update -qq && apt-get install -y -qq cloudflare-warp',
+    ];
+
+    for (const step of installSteps) {
+      console.log(`[warp] Installing: ${step.slice(0, 60)}...`);
+      const r = spawnSync('sudo', ['bash', '-c', step], { stdio: 'pipe', timeout: 60000 });
+      if (r.error) {
+        const r2 = spawnSync('bash', ['-c', step], { stdio: 'pipe', timeout: 60000 });
+        if (r2.error || r2.status !== 0) {
+          console.warn(`[warp] Install step failed: ${(r2.stderr || r2.stdout || '').toString().slice(0, 200)}`);
+        }
+      } else if (r.status !== 0) {
+        console.warn(`[warp] Install step failed: ${(r.stderr || r.stdout || '').toString().slice(0, 200)}`);
+      }
+    }
+
+    // Re-check after install
+    warpCheck = spawnSync('warp-cli', ['--accept-tos', 'status'], { stdio: 'pipe', timeout: 5000 });
+    if (warpCheck.error || warpCheck.status !== 0) {
+      console.warn('[warp] WARP could not be installed automatically.');
+      console.warn('[warp] Manual install: apt install cloudflare-warp');
       return;
     }
-    // Installed but not connected — configure and connect.
-    console.log('[warp] WARP installed but not connected — configuring proxy mode...');
-    spawnSync('warp-cli', ['mode', 'proxy'], { stdio: 'ignore', timeout: 10000 });
-    spawnSync('warp-cli', ['proxy', 'port', '40000'], { stdio: 'ignore', timeout: 10000 });
-    const conn = spawnSync('warp-cli', ['connect'], { stdio: 'pipe', timeout: 20000 });
-    const connOut = (conn.stdout || '').toString() + (conn.stderr || '').toString();
-    if (conn.status === 0 || connOut.includes('Connected')) {
-      console.log(`[warp] WARP connected — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
+  }
+
+  // 2. Start the WARP daemon if not running (needed for SOCKS5 proxy).
+  //    The daemon binary is /bin/warp-svc (not cloudflare-warp).
+  let daemonRunning = false;
+  try {
+    const pgrep = spawnSync('pgrep', ['-f', 'warp-svc'], { stdio: 'pipe', timeout: 3000 });
+    daemonRunning = !pgrep.error && pgrep.status === 0;
+  } catch {}
+  if (!daemonRunning) {
+    console.log('[warp] WARP daemon not running — starting /bin/warp-svc...');
+    if (existsSync(WARP_DAEMON_BIN)) {
+      spawnSync('sudo', ['mkdir', '-p', '/var/log/cloudflare-warp'], { stdio: 'ignore' });
+      const daemon = spawn('sudo', [WARP_DAEMON_BIN], {
+        stdio: 'ignore',
+        detached: true,
+      });
+      daemon.unref();
+      console.log('[warp] WARP daemon starting...');
+      // Wait for daemon to be ready
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const check = spawnSync('pgrep', ['-f', 'warp-svc'], { stdio: 'pipe', timeout: 3000 });
+        if (!check.error && check.status === 0) {
+          daemonRunning = true;
+          console.log('[warp] WARP daemon running');
+          break;
+        }
+      }
     } else {
-      console.warn(`[warp] WARP connect failed: ${connOut.slice(0, 200)}`);
+      console.warn(`[warp] WARP daemon binary not found at ${WARP_DAEMON_BIN}`);
     }
+  }
+
+  // 3. Check connection status.
+  const statusRes = warpCli(['status']);
+  const statusOut = (statusRes.stdout || '').toString() + (statusRes.stderr || '').toString();
+  if (statusOut.includes('Connected')) {
+    console.log(`[warp] WARP connected — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
     return;
   }
 
-  // 2. warp-cli not found — try to auto-install via apt.
-  console.log('[warp] warp-cli not found — attempting auto-install...');
+  // 4. Not connected — configure proxy mode.
+  //    Order matters: register first, then proxy mode, then port, then connect.
+  console.log('[warp] WARP installed but not connected — configuring...');
 
-  // Try apt with sudo first (panel servers usually have sudo).
-  const installSteps = [
-    // Add Cloudflare GPG key
-    'curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null',
-    // Add repo
-    'echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && echo $VERSION_CODENAME) main" > /etc/apt/sources.list.d/cloudflare-client.list',
-    // Update and install
-    'apt-get update -qq && apt-get install -y -qq cloudflare-warp',
-  ];
-
-  for (const step of installSteps) {
-    console.log(`[warp] Installing: ${step.slice(0, 60)}...`);
-    const r = spawnSync('sudo', ['bash', '-c', step], { stdio: 'pipe', timeout: 60000 });
-    if (r.error) {
-      // No sudo — try without it (may work if already root).
-      const r2 = spawnSync('bash', ['-c', step], { stdio: 'pipe', timeout: 60000 });
-      if (r2.error || r2.status !== 0) {
-        console.warn(`[warp] Install step failed: ${(r2.stderr || r2.stdout || '').toString().slice(0, 200)}`);
-      }
-    } else if (r.status !== 0) {
-      console.warn(`[warp] Install step failed: ${(r.stderr || r.stdout || '').toString().slice(0, 200)}`);
-    }
-  }
-
-  // 3. Verify warp-cli is now available.
-  const check2 = spawnSync('warp-cli', ['status'], { stdio: 'pipe', timeout: 5000 });
-  if (check2.error || check2.status !== 0) {
-    // apt install failed — try downloading the .deb directly and extracting.
-    console.log('[warp] apt install failed — trying direct .deb download...');
-    try {
-      mkdirSync(WARP_DEPS_DIR, { recursive: true });
-      // Fetch the package index to find the latest .deb filename.
-      const indexUrl = 'https://pkg.cloudflareclient.com/dists/jammy/main/binary-amd64/Packages';
-      const idxRes = await fetch(indexUrl, { signal: AbortSignal.timeout(15000) });
-      const idxText = await idxRes.text();
-      const debMatch = idxText.match(/^Package: cloudflare-warp\n.*?^Filename: (.+)$/m);
-      if (debMatch) {
-        const debUrl = `https://pkg.cloudflareclient.com/${debMatch[1]}`;
-        console.log(`[warp] Downloading WARP .deb: ${debUrl}`);
-        const debRes = await fetch(debUrl, {
-          signal: AbortSignal.timeout(60000),
-          redirect: 'follow',
-        });
-        const debBuf = Buffer.from(await debRes.arrayBuffer());
-        const debPath = path.join(WARP_DEPS_DIR, 'cloudflare-warp.deb');
-        writeFileSync(debPath, debBuf);
-        // Extract .deb without dpkg: ar archive -> data.tar.xz -> extract
-        console.log(`[warp] Extracting .deb (${debBuf.length} bytes)...`);
-        const extract = spawnSync('bash', ['-c',
-          `cd "${WARP_DEPS_DIR}" && ar x cloudflare-warp.deb 2>/dev/null && tar xf data.tar.* 2>/dev/null || (dpkg-deb -x cloudflare-warp.deb . 2>/dev/null)`
-        ], { stdio: 'pipe', timeout: 30000 });
-        console.log(`[warp] Extract ${extract.status === 0 ? 'successful' : 'failed'}`);
-        // warp-cli should now be in the extracted usr/bin
-        const warpBin = path.join(WARP_DEPS_DIR, 'usr', 'bin', 'warp-cli');
-        if (existsSync(warpBin)) {
-          chmodSync(warpBin, 0o755);
-          // Try to start the WARP daemon if it's not running
-          const daemonBin = path.join(WARP_DEPS_DIR, 'usr', 'bin', 'cloudflare-warp');
-          if (existsSync(daemonBin)) {
-            chmodSync(daemonBin, 0o755);
-            // Start daemon in background (it needs to keep running)
-            const daemon = spawn(daemonBin, [], {
-              stdio: 'ignore',
-              detached: true,
-              env: { ...process.env, WARP_DAEMON: '1' },
-            });
-            daemon.unref();
-            console.log('[warp] WARP daemon started');
-          }
-          // Add to PATH for subsequent calls
-          process.env.PATH = `${WARP_DEPS_DIR}/usr/bin:${process.env.PATH}`;
-        }
-      } else {
-        console.warn('[warp] Could not find WARP .deb in package index');
-      }
-    } catch (e) {
-      console.warn(`[warp] Direct .deb download failed: ${e.message}`);
-    }
-
-    // Final check
-    const check3 = spawnSync('warp-cli', ['status'], { stdio: 'pipe', timeout: 5000 });
-    if (check3.error || check3.status !== 0) {
-      console.warn('[warp] WARP could not be installed automatically.');
-      console.warn('[warp] Manual install: apt install cloudflare-warp (or download .deb from pkg.cloudflareclient.com)');
-      return;
-    }
-  }
-
-  // 4. WARP is installed — register (first time), set proxy mode, connect.
-  console.log('[warp] WARP installed — configuring proxy mode...');
-  spawnSync('warp-cli', ['mode', 'proxy'], { stdio: 'ignore', timeout: 10000 });
-  spawnSync('warp-cli', ['proxy', 'port', '40000'], { stdio: 'ignore', timeout: 10000 });
-
-  // Try to register if not already registered
-  const reg = spawnSync('warp-cli', ['registration', 'new'], { stdio: 'pipe', timeout: 15000 });
+  // Register (ignore if already registered)
+  const reg = warpCli(['registration', 'new'], { timeout: 15000 });
   const regOut = (reg.stdout || '').toString() + (reg.stderr || '').toString();
-  if (reg.status === 0 || regOut.includes('registered') || regOut.includes('already')) {
+  if (reg.status === 0 || regOut.includes('Success') || regOut.includes('already')) {
     console.log('[warp] WARP registered');
   } else {
     console.log(`[warp] Registration: ${regOut.slice(0, 100) || 'may already be registered'}`);
   }
 
+  // Set proxy mode (register must happen before this)
+  const mode = warpCli(['mode', 'proxy'], { timeout: 10000 });
+  if (mode.status === 0 || (mode.stdout || '').toString().includes('Success')) {
+    console.log('[warp] Proxy mode enabled');
+  } else {
+    console.warn(`[warp] Proxy mode: ${(mode.stdout || mode.stderr || '').toString().slice(0, 100)}`);
+  }
+
+  // Set proxy port
+  warpCli(['proxy', 'port', '40000'], { timeout: 10000 });
+
   // Connect
-  const conn = spawnSync('warp-cli', ['connect'], { stdio: 'pipe', timeout: 20000 });
+  const conn = warpCli(['connect'], { timeout: 20000 });
   const connOut = (conn.stdout || '').toString() + (conn.stderr || '').toString();
-  if (conn.status === 0 || connOut.includes('Connected')) {
+  if (conn.status === 0 || connOut.includes('Connected') || connOut.includes('Success')) {
     console.log(`[warp] WARP connected — yt-dlp routes through ${CONFIG.YTDLP_PROXY}`);
   } else {
     console.warn(`[warp] WARP connect failed: ${connOut.slice(0, 200)}`);

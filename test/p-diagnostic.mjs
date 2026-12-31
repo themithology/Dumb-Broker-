@@ -161,16 +161,25 @@ try {
       const segBuf = Buffer.from(await segRes.arrayBuffer());
       log(`  segment status: ${segRes.status}, bytes: ${segBuf.length}`);
       if ((segRes.status === 206 || segRes.status === 200) && segBuf.length > 0) {
-        log('  ✓ Video segment returns data — live streaming verified!');
+        log('  ✓ Video segment returns data — LIVE STREAMING VERIFIED!');
       } else {
         fail(`segment returned status ${segRes.status}, ${segBuf.length} bytes`);
       }
     }
   } else {
-    // 502 expected in sandbox (0-byte yt-dlp placeholder + no WARP)
-    log(`  status ${yRes.status} — expected in sandbox (yt-dlp placeholder + no WARP)`);
-    log('  → Live streaming must be verified on deploy server with WARP');
-    log(`  body: ${yBody.slice(0, 200)}`);
+    // Check if WARP is actually connected (GitHub Actions runner with WARP)
+    const warpStatusCheck = spawnSync('warp-cli', ['--accept-tos', 'status'], { stdio: 'pipe', timeout: 5000 });
+    const warpStatusOut = (warpStatusCheck.stdout || '').toString();
+    if (warpStatusOut.includes('Connected')) {
+      // WARP is connected but /y/ still failed — real problem
+      fail(`/y/${TEST_KEY} returned ${yRes.status} despite WARP connected`);
+      log(`  body: ${yBody.slice(0, 500)}`);
+    } else {
+      // No WARP — sandbox limitation
+      log(`  status ${yRes.status} — expected in sandbox (no WARP / yt-dlp placeholder)`);
+      log('  → Live streaming must be verified on runner with WARP');
+      log(`  body: ${yBody.slice(0, 200)}`);
+    }
   }
 
   // 4. Verify WARP proxy wiring in code
