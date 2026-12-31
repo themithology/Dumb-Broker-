@@ -68,6 +68,10 @@ const CONFIG = {
   POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
   // yt-dlp extraction timeout (ms)
   YTDLP_TIMEOUT: Number(process.env.YTDLP_TIMEOUT) || 30000,
+  // Path to a Netscape cookies.txt file for yt-dlp (bypasses YouTube
+  // bot-check IP blocks on datacenter IPs). Optional — leave empty if
+  // not needed.
+  YTDLP_COOKIES: process.env.YTDLP_COOKIES || '',
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -407,6 +411,11 @@ async function ytdlExtract(key) {
   }
   if (CONFIG.POT_PROVIDER_URL) {
     args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
+  }
+  // Cookies bypass YouTube's bot-check on datacenter IPs (PO tokens alone
+  // don't help when YouTube requires login for the IP).
+  if (CONFIG.YTDLP_COOKIES && existsSync(CONFIG.YTDLP_COOKIES)) {
+    args.push('--cookies', CONFIG.YTDLP_COOKIES);
   }
   args.push(url);
 

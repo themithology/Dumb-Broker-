@@ -114,6 +114,7 @@ All configuration is environment variables (copy `.env.example`):
 | `BGUTIL_POT_PATH` | no | Path to bgutil-pot binary. Auto-downloaded to `./deps/bgutil-pot` if missing. |
 | `POT_PROVIDER_URL` | no | URL of the bgutil PO-token sidecar. Auto-started on port 4416. |
 | `YTDLP_TIMEOUT` | no | yt-dlp extraction timeout in ms. Default `30000`. |
+| `YTDLP_COOKIES` | no | Path to a Netscape `cookies.txt` for YouTube. Bypasses YouTube's bot-check on datacenter IPs (PO tokens alone don't help when login is required). Leave empty if not needed. |
 | `AUTO_PROVISION` | no | Set to `0` to skip auto-download of yt-dlp + bgutil-pot. Default on. |
 | `DEPS_DIR` | no | Directory for auto-downloaded binaries. Default `./deps`. |
 
@@ -155,17 +156,25 @@ GET  /state?key=<videoKey>    → { "muted": true|false }
 ### How streaming works
 
 1. `GET /t/:id` resolves the id (TMDB or IMDb) via TMDB, finds the best trailer, and
-   returns its YouTube key.
+   returns its YouTube key. Each YouTube trailer is **probed with yt-dlp** and the
+   first one that returns playable formats is used — IP-blocked videos (YouTube
+   bot-check on datacenter IPs) are automatically skipped.
 2. `GET /p/:id` (or your own player pointed at `/y/:key`) fetches the DASH manifest.
 3. The server calls **yt-dlp** to extract the adaptive format URLs. yt-dlp handles
    YouTube's **PO token** (Proof-of-Origin) attestation wall via the **bgutil
-   sidecar**, and returns deciphered, directly-playable stream URLs.
+   sidecar**, and returns deciphered, directly-playable stream URLs. HLS playlist
+   (M3U8) formats are filtered out so dash.js only gets direct fMP4/webm segments.
 4. The server builds a **DASH MPD manifest** with separate video + audio representations
    at multiple bitrates, rewrites every segment URL to `/y?u=...`, and dash.js picks the
    highest quality it can sustain — **adaptive, no control**.
 
 > **Note:** YouTube now requires PO tokens for all InnerTube clients, so raw InnerTube
 > calls fail (400/403/UNPLAYABLE). yt-dlp + bgutil is the reliable path that solves this.
+>
+> **Note on datacenter IPs:** Some trailer videos are IP-blocked by YouTube on
+> datacenter/server IPs (bot-check that requires login). PO tokens don't bypass this.
+> If a trailer shows a player error, export your browser's YouTube cookies to a
+> Netscape `cookies.txt` file and set `YTDLP_COOKIES` to its path.
 
 ### Self-provisioning (zero setup)
 
