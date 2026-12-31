@@ -1,13 +1,9 @@
 === /p diagnostic (raw video via WARP) ===
 
 --- Step 1: WARP SOCKS5 proxy status ---
-  ✓ SOCKS5 proxy listening on 127.0.0.1:40000
-  ⚠ SOCKS5 proxy listening but WARP trace not verified
-    trace output: <html>
-<head><title>404 Not Found</title></head>
-<body>
-<center><h1>404 Not Found</h1></center>
-
+  SOCKS5 proxy not listening on 127.0.0.1:40000
+  → Sandbox: wireproxy not running (expected — needs Actions runner or deploy server)
+  The server code auto-downloads wgcf + wireproxy and starts the proxy on first startup.
 
 Waiting for self-provisioning...
 Provisioning done.
@@ -23,15 +19,14 @@ Provisioning done.
 --- Step 3: GET /stream/dfeUzm6KF4g (MP4 via yt-dlp through WARP) ---
   status: 502
   content-type: application/json; charset=utf-8
-FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
+  status 502 — expected in sandbox (no wireproxy / yt-dlp placeholder)
+  → Live streaming must be verified on Actions runner with wireproxy
   body: {
-  "error": "ERROR: unable to download video data: HTTP Error 403: Forbidden\n",
-  "key": "dfeUzm6KF4g"
-}
+  "error": "ERROR: [youtube] dfeUzm6KF4g: Unable to download API page: Failed to perform, curl: (7) Failed to connect to www.youtube.com:443 over proxy 127.0.0.1 after 0 ms: Could not connect to ser
 
 --- Step 4: Verify WARP/wireproxy proxy wiring ---
   YTDLP_PROXY: socks5://127.0.0.1:40000
-  ensureWarp() called: false
+  ensureWarp() called: true
   ✓ runYtDlp() pushes --proxy from CONFIG.YTDLP_PROXY
   ✓ ytdlDownload() pushes --proxy from CONFIG.YTDLP_PROXY
   ✓ ensureWarp() function defined
@@ -62,12 +57,24 @@ FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
     7. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
+eading 'formats')
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[ytdl] android_vr: extracted 4 format(s) (2975ms, code 0)
-[ytdl] android_vr: probe status=206, ok=true
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for tiWCNtGDGEY: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for BdJKm16Co6M: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] default: JSON parse error: Cannot read properties of null (reading 'formats')
+[ytdl] ALL CLIENTS FAILED for 5KIPwyro8P4: yt-dlp (default) JSON parse error: Cannot read properties of null (reading 'formats')
+[stream] wireproxy still not ready after 60s — trying direct download
 [stream] embed download failed for dfeUzm6KF4g: embed extraction failed
 [dl] downloading dfeUzm6KF4g via default...
-[dl] dfeUzm6KF4g via default failed (code 1): ERROR: unable to download video data: HTTP Error 403: Forbidden
-
+[dl] dfeUzm6KF4g via default failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Unable to download API page: Failed to perform, curl: (7) Failed to connect to www.youtube.com:443 over proxy 127.0.0.1 after 0 ms: Could not connect to server. See https://curl.se/libcurl/c/libcurl-errors.html first for more details. (caused by TransportError('Failed t
 
