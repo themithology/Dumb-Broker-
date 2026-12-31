@@ -127,8 +127,9 @@ try {
       log(`  player client used: ${clientMatch[1]}`);
     }
 
-    // Extract all BaseURL URLs
-    const baseUrls = [...mpd.matchAll(/<BaseURL>(.*?)<\/BaseURL>/g)].map((m) => m[1]);
+    // Extract all BaseURL URLs (decode HTML entities first — XML escapes &)
+    const baseUrls = [...mpd.matchAll(/<BaseURL>(.*?)<\/BaseURL>/g)]
+      .map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"'));
     log(`\n  BaseURL count: ${baseUrls.length}`);
     baseUrls.forEach((u, i) => {
       log(`  [${i}] ${u}`);
@@ -148,7 +149,7 @@ try {
       const uaParam = proxyUrl.searchParams.get('ua') || '';
       log(`\n--- Step 4: GET /y?u= (first segment through proxy) ---`);
       log(`  upstream URL: ${decoded.slice(0, 120)}...`);
-      log(`  UA param: ${uaParam.slice(0, 60)}...`);
+      log(`  UA param: ${uaParam ? uaParam.slice(0, 60) + '...' : '(empty)'}`);
       const proxyUrlStr = uaParam
         ? `http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}&ua=${encodeURIComponent(uaParam)}`
         : `http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}`;
