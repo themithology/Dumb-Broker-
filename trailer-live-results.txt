@@ -1,4 +1,4 @@
-1 check(s) failed
+All trailer streaming checks passed
 
 --- config ---
 POT_PROVIDER_URL=http://127.0.0.1:4416
@@ -9,6 +9,11 @@ POT_PROVIDER_URL=http://127.0.0.1:4416
   ✓ returns stream_url
   ✓ returns player_url
   ✓ /y/:key returns 200
+  ✓ manifest is MPD
+  ✓ has representations
+  ✓ has proxied URLs
+  ✓ has video codecs
+  ✓ has audio codecs
 
 --- server stderr ---
 
