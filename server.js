@@ -581,6 +581,7 @@ async function probeInitLen(url) {
     const buf = Buffer.from(await res.arrayBuffer());
     // Cache the full buffer for the segment proxy to serve.
     SEGMENT_CACHE.set(url, buf);
+    console.error(`[probe] cached ${buf.length}B for ${url.slice(0, 80)}...`);
     const idx = buf.indexOf('moof');
     if (idx > 0) len = idx;
   } catch {
@@ -731,6 +732,7 @@ async function handleSegment(req, res, u) {
   try {
     // 1. Serve from cache (populated by probe during MPD generation).
     const cached = SEGMENT_CACHE.get(target);
+    console.error(`[seg] cache check: target=${target.slice(0, 80)}... cached=${cached ? cached.length + 'B' : 'MISS'} cacheSize=${SEGMENT_CACHE.size}`);
     if (cached) {
       return sendBuf(cached, cached.length);
     }
