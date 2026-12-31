@@ -21,7 +21,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { spawn, spawnSync } from 'node:child_process';
 import { URL } from 'node:url';
-import { createWriteStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync } from 'node:fs';
+import { createWriteStream, createReadStream, mkdirSync, existsSync, chmodSync, writeFileSync, readFileSync, openSync, readSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -486,6 +486,70 @@ function runYtDlp(key, playerClient) {
   });
 }
 
+// Download a YouTube video to a temp file using yt-dlp. yt-dlp uses curl_cffi
+// with --impersonate chrome, which has a real Chrome TLS fingerprint — this
+// is what allows it to download from YouTube on datacenter IPs where Node.js
+// fetch (with its detectable TLS fingerprint) gets 206 with an empty body.
+const DOWNLOAD_CACHE = new Map(); // key -> { path, size, ts }
+const DOWNLOAD_DIR = path.join(CONFIG.DEPS_DIR, 'downloads');
+async function ytdlDownload(key) {
+  const cacheKey = `dl:${key}`;
+  const cached = DOWNLOAD_CACHE.get(cacheKey);
+  if (cached && existsSync(cached.path)) {
+    const stat = statSync(cached.path);
+    if (stat.size === cached.size) return cached;
+  }
+  if (!existsSync(DOWNLOAD_DIR)) mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const outPath = path.join(DOWNLOAD_DIR, `${key}.mp4`);
+  const url = `https://www.youtube.com/watch?v=${key}`;
+  const args = ['--no-playlist', '--no-warnings', '--no-cache', '--no-part',
+    '--impersonate', 'chrome',
+    '--sleep-requests', '1',
+    '-f', 'bv*[height<=720]+ba/b[height<=720]/b', // best 720p or lower
+    '-o', outPath,
+  ];
+  const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
+  if (existsSync(pluginDir)) {
+    args.push('--plugin-dirs', pluginDir);
+  }
+  // Try android_vr first (most reliable on datacenter IPs), then default.
+  const clients = ['android_vr', 'default'];
+  let lastErr = '';
+  for (const client of clients) {
+    if (client !== 'default') {
+      args.push('--extractor-args', `youtube:player_client=${client}`);
+    }
+    console.error(`[dl] downloading ${key} via ${client}...`);
+    const r = await new Promise((resolve) => {
+      const proc = spawn(CONFIG.YTDLP_PATH, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let e = '';
+      proc.stderr.on('data', (d) => { e += d; });
+      proc.on('error', (err) => resolve({ stderr: err.message, code: -1 }));
+      const timer = setTimeout(() => { proc.kill(); resolve({ stderr: 'download timeout', code: -1 }); }, CONFIG.YTDLP_TIMEOUT);
+      proc.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ stderr: e, code });
+      });
+    });
+    // Remove the extractor-args we added so the next client doesn't get them twice.
+    if (client !== 'default') {
+      args.splice(args.indexOf('--extractor-args'), 2);
+    }
+    if (code === 0 && existsSync(outPath)) {
+      const stat = statSync(outPath);
+      if (stat.size > 1000) {
+        const entry = { path: outPath, size: stat.size, ts: Date.now() };
+        DOWNLOAD_CACHE.set(cacheKey, entry);
+        console.error(`[dl] ${key} downloaded: ${stat.size}B via ${client}`);
+        return entry;
+      }
+    }
+    console.error(`[dl] ${key} via ${client} failed (code ${r.code}): ${r.stderr.slice(0, 300)}`);
+    lastErr = r.stderr.slice(0, 300);
+  }
+  return { error: lastErr || 'download failed for all clients' };
+}
+
 async function ytdlExtract(key) {
   const cacheKey = `ytdl:${key}`;
   const cached = YT_CACHE.get(cacheKey);
@@ -750,6 +814,67 @@ async function handleSegment(req, res, u) {
   }
 }
 
+// Serve a downloaded MP4 file with HTTP range support. yt-dlp downloads the
+// video to a temp file (its curl_cffi + Chrome impersonation bypasses
+// YouTube's TLS-level bot detection, which Node.js fetch cannot). We then
+// serve the file directly — the browser's <video> tag handles range requests
+// natively, so no DASH/segment proxy is needed.
+async function handleStream(req, res, u, key) {
+  // SSRF guard: only allow valid video key characters.
+  if (!/^[\w-]{6,20}$/.test(key)) return send(res, 400, { error: 'invalid key' });
+
+  try {
+    const result = await ytdlDownload(key);
+    if (result.error) return send(res, 502, { error: result.error, key });
+    const filePath = result.path;
+    if (!existsSync(filePath)) return send(res, 404, { error: 'file not found', key });
+
+    const stat = statSync(filePath);
+    const fileSize = stat.size;
+    const clientRange = req.headers.range;
+
+    const headers = {
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=3600',
+    };
+
+    if (clientRange) {
+      const m = /bytes=(\d+)-(\d*)/.exec(clientRange);
+      if (m) {
+        const start = parseInt(m[1], 10);
+        const end = m[2] ? parseInt(m[2], 10) : fileSize - 1;
+        if (start >= fileSize) {
+          headers['Content-Range'] = `bytes */${fileSize}`;
+          return send(res, 416, { error: 'range not satisfiable' }, headers);
+        }
+        const sliceEnd = Math.min(end, fileSize - 1);
+        headers['Content-Range'] = `bytes ${start}-${sliceEnd}/${fileSize}`;
+        headers['Content-Length'] = String(sliceEnd - start + 1);
+        res.writeHead(206, headers);
+        const fd = openSync(filePath, 'r');
+        const buf = Buffer.allocUnsafe(sliceEnd - start + 1);
+        readSync(fd, buf, 0, buf.length, start);
+        closeSync(fd);
+        res.write(buf);
+        res.end();
+        return;
+      }
+    }
+
+    // No range — serve the whole file.
+    headers['Content-Length'] = String(fileSize);
+    res.writeHead(200, headers);
+    const fd = openSync(filePath, 'r');
+    const stream = createReadStream(filePath, { fd, start: 0, end: fileSize - 1 });
+    stream.on('error', () => { try { res.end(); } catch {} });
+    stream.pipe(res);
+  } catch (e) {
+    return send(res, 500, { error: `stream failed: ${e.message}`, key });
+  }
+}
+
 // ---- Mute state (host site controls via POST) ----
 const MUTE_STATE = new Map(); // key -> { muted, at }
 function setMute(key, muted) {
@@ -833,25 +958,24 @@ async function handleTrailers(req, res, u, id, kindFilter) {
 
 function playerHtml(key) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Trailer</title>
-<script src="https://cdn.dashjs.io/latest/dash.all.min.js"></script>
 <style>html,body{margin:0;height:100%;background:#000;display:flex;align-items:center;justify-content:center}
 video{max-width:100vw;max-height:100vh;width:auto;height:auto}</style></head>
 <body><video id="v" autoplay playsinline></video>
 <script>
   var KEY = ${JSON.stringify(key)};
   var video = document.getElementById('v');
-  var player = dashjs.MediaPlayer().create();
-  player.initialize(video, '/y/' + KEY, true);
-  player.setAutoPlay(true);
-  // No quality control — dash.js adapts automatically. Mute is controlled by
-  // the host site via POST /mute or POST /unmute; we poll /state and apply it.
+  video.src = '/stream/' + KEY;
+  video.load();
+  // No quality control — single MP4 stream, browser handles it natively.
+  // Mute is controlled by the host site via POST /mute or POST /unmute;
+  // we poll /state and apply it. Start muted so autoplay is allowed.
   function applyMute(){
     fetch('/state?key=' + encodeURIComponent(KEY))
       .then(function(r){return r.json();})
       .then(function(d){ video.muted = !!d.muted; })
       .catch(function(){});
   }
-  video.muted = true; // start muted so autoplay is allowed
+  video.muted = true;
   applyMute();
   setInterval(applyMute, 1000);
 </script></body></html>`;
@@ -1162,6 +1286,12 @@ const server = http.createServer(async (req, res) => {
     if (p === '/y' || p === '/y/') return handleSegment(req, res, u);
     let ym = p.match(/^\/y\/([\w-]+)\/?$/);
     if (ym) return handleManifest(req, res, u, ym[1]);
+
+    // /stream/:key — serve a downloaded MP4 file with range support.
+    // yt-dlp downloads the video (its curl_cffi + Chrome impersonation
+    // bypasses YouTube's TLS-level bot detection), then we serve the file.
+    let sm = p.match(/^\/stream\/([\w-]+)\/?$/);
+    if (sm) return handleStream(req, res, u, sm[1]);
 
     let tm = p.match(/^\/t\/((?:tt\d+)|\d+)\/?$/);
     if (tm) return handleTrailers(req, res, u, tm[1], null);

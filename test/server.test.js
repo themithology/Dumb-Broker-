@@ -471,9 +471,9 @@ test('GET /p/:id serves a "just play" HTML player page', async (t) => {
   const r = await fetch(`http://127.0.0.1:${srv.port}/p/550`);
   assert.equal(r.status, 200);
   const html = await r.text();
-  assert.match(html, /dashjs/, 'loads dash.js player');
+  assert.match(html, /video id="v"/, 'has a video element');
   assert.match(html, /dQw4w9WgXcQ/, 'embeds the YouTube key');
-  assert.match(html, /\/y\//, 'manifest URL references /y/');
+  assert.match(html, /\/stream\//, 'stream URL references /stream/');
   assert.match(html, /\/state\?key=/, 'polls mute state');
 });
 
