@@ -153,18 +153,25 @@ try {
   log(`  content-type: ${yRes.headers.get('content-type')}`);
   if (yRes.status === 200) {
     log('  ✓ MPD manifest loads');
-    const segMatch = yBody.match(/\/seg\/[^"'<>\s]+/);
+    // MPD uses /y?u=<encoded_url> proxy URLs for segments (not /seg/)
+    const segMatch = yBody.match(/\/y\?u=[^"'<>\s]+/);
     if (segMatch) {
       const segPath = segMatch[0];
-      log(`  first segment: ${segPath}`);
-      const segRes = await fetch(`http://127.0.0.1:${srv.port}${segPath}`);
+      log(`  first segment proxy URL: ${segPath.slice(0, 100)}...`);
+      // Request with Range header to test segment streaming
+      const segRes = await fetch(`http://127.0.0.1:${srv.port}${segPath}`, {
+        headers: { 'Range': 'bytes=0-4095' },
+      });
       const segBuf = Buffer.from(await segRes.arrayBuffer());
       log(`  segment status: ${segRes.status}, bytes: ${segBuf.length}`);
+      log(`  content-type: ${segRes.headers.get('content-type')}`);
       if ((segRes.status === 206 || segRes.status === 200) && segBuf.length > 0) {
         log('  ✓ Video segment returns data — LIVE STREAMING VERIFIED!');
       } else {
         fail(`segment returned status ${segRes.status}, ${segBuf.length} bytes`);
       }
+    } else {
+      log('  No /y?u= proxy URL found in MPD');
     }
   } else {
     // Check if WARP is actually connected (GitHub Actions runner with WARP)
