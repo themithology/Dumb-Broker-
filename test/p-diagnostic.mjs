@@ -143,17 +143,19 @@ try {
 
     // 4. Fetch a real segment through the proxy
     if (baseUrls.length > 0) {
-      // Parse the proxy URL properly: extract ?u= and &ua= separately.
+      // Fetch the full BaseURL directly — it already contains ?u=, &ua=,
+      // &origin=, &referer= all encoded. This is exactly what dash.js does.
       const proxyUrl = new URL(baseUrls[0]);
       const decoded = proxyUrl.searchParams.get('u') || '';
       const uaParam = proxyUrl.searchParams.get('ua') || '';
+      const originParam = proxyUrl.searchParams.get('origin') || '';
+      const refererParam = proxyUrl.searchParams.get('referer') || '';
       log(`\n--- Step 4: GET /y?u= (first segment through proxy) ---`);
       log(`  upstream URL: ${decoded.slice(0, 120)}...`);
       log(`  UA param: ${uaParam ? uaParam.slice(0, 60) + '...' : '(empty)'}`);
-      const proxyUrlStr = uaParam
-        ? `http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}&ua=${encodeURIComponent(uaParam)}`
-        : `http://127.0.0.1:${srv.port}/y?u=${encodeURIComponent(decoded)}`;
-      const segRes = await fetch(proxyUrlStr, {
+      log(`  Origin param: ${originParam || '(empty)'}`);
+      log(`  Referer param: ${refererParam || '(empty)'}`);
+      const segRes = await fetch(baseUrls[0], {
         headers: { 'Range': 'bytes=0-4095' },
       });
       const segBuf = Buffer.from(await segRes.arrayBuffer());
