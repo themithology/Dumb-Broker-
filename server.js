@@ -1594,6 +1594,7 @@ function detectArch() {
 function downloadFile(url, dest) {
   return new Promise((resolve, reject) => {
     const file = createWriteStream(dest);
+    let expectedSize = null;
     const req = https.get(url, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         file.close();
@@ -1603,11 +1604,35 @@ function downloadFile(url, dest) {
         file.close();
         return reject(new Error(`HTTP ${res.statusCode} downloading ${url}`));
       }
+      expectedSize = res.headers['content-length'] ? Number(res.headers['content-length']) : null;
       res.pipe(file);
-      file.on('finish', () => file.close(resolve));
+      file.on('finish', () => {
+        file.close(() => {
+          // Verify file size if Content-Length was provided
+          if (expectedSize !== null) {
+            const actualSize = statSync(dest).size;
+            if (actualSize !== expectedSize) {
+              return reject(new Error(`Download incomplete: expected ${expectedSize} bytes, got ${actualSize}`));
+            }
+          }
+          resolve();
+        });
+      });
     });
     req.on('error', reject);
   });
+}
+
+// Self-test a binary: run it with --version and check it returns 0.
+// Catches corrupted downloads (e.g. truncated PyInstaller binaries
+// that fail with "decompression resulted in return code -1" at runtime).
+function testBinary(binPath, args = ['--version']) {
+  const r = spawnSync(binPath, args, { stdio: 'pipe', timeout: 15000 });
+  if (r.error) return false;
+  if (r.status !== 0) return false;
+  const out = (r.stdout || '').toString();
+  // yt-dlp --version returns something like "2026.08.19"
+  return out.trim().length > 0;
 }
 
 async function provisionDeps() {
@@ -1622,11 +1647,24 @@ async function provisionDeps() {
 
     // yt-dlp standalone (PyInstaller — bundles Python, no install needed)
     const ytdlpUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux${arch === 'aarch64' ? '_aarch64' : ''}`;
-    if (!existsSync(CONFIG.YTDLP_PATH)) {
+    if (!existsSync(CONFIG.YTDLP_PATH) || !testBinary(CONFIG.YTDLP_PATH)) {
+      // If the binary exists but fails the self-test, delete it (corrupted download).
+      if (existsSync(CONFIG.YTDLP_PATH) && !testBinary(CONFIG.YTDLP_PATH)) {
+        console.warn(`[provision]  yt-dlp binary exists but is corrupted — deleting and re-downloading...`);
+        try { unlinkSync(CONFIG.YTDLP_PATH); } catch {}
+      }
       try {
         console.log(`[provision]  yt-dlp → ${CONFIG.YTDLP_PATH}`);
         await downloadFile(ytdlpUrl, CONFIG.YTDLP_PATH);
         chmodSync(CONFIG.YTDLP_PATH, 0o755);
+        // Verify the downloaded binary actually works
+        if (!testBinary(CONFIG.YTDLP_PATH)) {
+          console.warn(`[provision]  yt-dlp download succeeded but binary fails self-test — deleting...`);
+          try { unlinkSync(CONFIG.YTDLP_PATH); } catch {}
+          console.warn(`[provision]  yt-dlp will be re-downloaded on next restart.`);
+        } else {
+          console.log(`[provision]  yt-dlp verified (${spawnSync(CONFIG.YTDLP_PATH, ['--version'], { stdio: 'pipe' }).stdout?.toString().trim()})`);
+        }
       } catch (e) {
         console.warn(`[provision]  yt-dlp download failed: ${e.message}. Trailers will 502.`);
       }
