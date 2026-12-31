@@ -47,6 +47,7 @@ jobs:
       - name: Run live trailer streaming test
         run: node test/live-trailer.mjs
       - name: Commit test results
+        if: always()
         run: |
           git config user.name "ci-probe"
           git config user.email "ci@probe.local"
