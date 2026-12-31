@@ -24,7 +24,7 @@ exit: 0
 === curl trace via WARP ===
   % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
                                  Dload  Upload  Total   Spent   Left   Speed
-  0      0   0      0   0      0      0      0                              0100    151   0    151   0      0   4943      0                              0100    151   0    151   0      0   4926      0                              0100    151   0    151   0      0   4911      0                              0
+  0      0   0      0   0      0      0      0                              0100    151   0    151   0      0   2136      0                              0100    151   0    151   0      0   2134      0                              0100    151   0    151   0      0   2133      0                              0
 <html>
 <head><title>404 Not Found</title></head>
 <body>
