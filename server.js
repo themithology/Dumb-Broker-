@@ -1047,6 +1047,24 @@ async function handleStream(req, res, u, key) {
   // SSRF guard: only allow valid video key characters.
   if (!/^[\w-]{6,20}$/.test(key)) return send(res, 400, { error: 'invalid key' });
 
+  // If WARP is enabled but wireproxy isn't ready yet, wait for it.
+  // Prevents "curl: (7) Failed to connect to proxy" when a request arrives
+  // before ensureWarp() has finished starting wireproxy.
+  if (CONFIG.WARP_ENABLED && !WARP_STARTED && CONFIG.YTDLP_PROXY) {
+    console.log(`[stream] wireproxy not ready — waiting up to 60s for WARP proxy...`);
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (WARP_STARTED) {
+        console.log(`[stream] wireproxy ready after ${i + 1}s`);
+        break;
+      }
+      if (i % 10 === 9) console.log(`[stream] still waiting for wireproxy... (${i + 1}s)`);
+    }
+    if (!WARP_STARTED) {
+      console.warn(`[stream] wireproxy still not ready after 60s — trying direct download`);
+    }
+  }
+
   try {
     // 1. Try embed-page extraction + download (URLs may not be IP-bound).
     let result = await embedDownload(key);
