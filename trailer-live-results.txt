@@ -16,7 +16,11 @@ POT_PROVIDER_URL=(empty)
 --- server stderr ---
 [warp] Tunnel verification failed: connect ECONNREFUSED 127.0.0.1:40000
 [warp] wgcf.conf not found — generating...
-[warp] error: ENOENT: no such file or directory, open '/home/runner/work/Dumb-Broker-/Dumb-Broker-/deps/warp/wgcf.conf'
+[warp] wgcf generate exited 0 but /home/runner/work/Dumb-Broker-/Dumb-Broker-/deps/warp/wgcf.conf still missing
+[warp] wgcf generate output: 2026/12/31 23:26:38 Using config file: wgcf-account.toml
+2026/12/31 23:26:38 Successfully generated WireGuard profile: wgcf-profile.conf
+
+[warp] wireproxy failed to start
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
 [ytdl] android_vr: JSON parse error: Cannot read properties of null (reading 'formats')
