@@ -224,7 +224,9 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   assert.doesNotMatch(html, /<video[^>]*controls/, 'video has no controls attribute');
   assert.match(html, /autoplay muted playsinline/, 'video autoplays for iframe embedding');
   assert.match(html, /object-fit:cover/, 'video covers container 100%');
-  assert.match(html, /\/stream\//, 'streams via /stream/ endpoint');
+  assert.match(html, /yt-resolve/, 'resolves streams via service worker');
+  assert.match(html, /hls.min.js/, 'loads hls.js for HLS playback');
+  assert.match(html, /sw.js/, 'registers service worker');
   assert.match(html, /<script/, 'has player script');
 });
 

@@ -1083,7 +1083,9 @@ async function handleTrailers(req, res, u, id, kindFilter) {
 
 // GET /p/:key — bare trailer player for iframe embedding.
 // No controls, no buttons, no UI. <video> autoplays, muted, object-fit:cover.
-// yt-dlp streams raw video bytes from /stream/:key server-side.
+// Playback uses the service worker (/sw.js) which resolves YouTube streams
+// via InnerTube (ANDROID→VISIONOS 2-hop) using the browser's residential IP,
+// and plays via HLS (hls.js) or DASH through the /gv proxy.
 function playerHtml(key) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1099,13 +1101,64 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </head>
 <body>
 <video id="player" autoplay muted playsinline loop></video>
+<script src="/hls.min.js"></script>
 <script>
 (function(){
   var key = location.pathname.replace(/\/p\/?(.+)$/, '$1').split('/')[0];
   var v = document.getElementById('player');
-  v.src = '/stream/' + key + '?q=720';
-  v.load();
-  v.play().catch(function(e){ console.log('[player] autoplay blocked:', e.message); });
+  // Register the service worker (resolves YouTube streams client-side).
+  if ('serviceWorker' in navigator) {
+    try { await navigator.serviceWorker.register('/sw.js'); } catch(e) { console.log('[player] SW reg failed:', e.message); }
+  }
+
+  // Wait for SW to be ready before resolving.
+  async function waitForSW() {
+    for (var i = 0; i < 30; i++) {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) return;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return;
+  }
+  await waitForSW();
+
+  // Resolve stream URLs via the service worker's /yt-resolve endpoint.
+  var resp = await fetch('/yt-resolve?id=' + encodeURIComponent(key));
+  var data = await resp.json();
+
+  function play(src) {
+    v.src = src;
+    v.load();
+    v.play().catch(function(e){ console.log('[player] autoplay blocked:', e.message); });
+  }
+
+  // Primary: HLS manifest via hls.js (plays without PO token).
+  if (data.hls && window.Hls && window.Hls.isSupported()) {
+    var hls = new window.Hls({ maxBufferLength: 30 });
+    hls.loadSource(data.hls);
+    hls.attachMedia(v);
+    hls.on(window.Hls.Events.ERROR, function(evt, data) {
+      if (data.fatal) { console.log('[player] HLS fatal:', data.type, data.details); hls.destroy(); tryFallback(); }
+    });
+    return;
+  }
+
+  // Fallback: DASH progressive URL (single file with audio+video).
+  if (data.video) {
+    play(data.video);
+    return;
+  }
+
+  // Last resort: try loading HLS directly if browser supports it natively.
+  if (data.hls && v.canPlayType('application/vnd.apple.mpegurl')) {
+    play(data.hls);
+    return;
+  }
+
+  function tryFallback() {
+    if (data.video) play(data.video);
+    else console.log('[player] No playable stream available');
+  }
+  tryFallback();
 })();
 </script>
 </body>
