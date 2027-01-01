@@ -7,34 +7,32 @@ on:
 jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Curl endpoints and create gist via API
+      - uses: actions/checkout@v4
+
+      - name: Curl endpoints and commit results
         run: |
           {
             echo "=== /p/dfeUzm6KF4g ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/p/dfeUzm6KF4g 2>&1 || echo "CURL_FAILED:$?"
+              https://subss.theogpiratebot.to/p/dfeUzm6KF4g 2>&1 || true
             echo ""
             echo "=== /formats/dfeUzm6KF4g ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 3000 || echo "CURL_FAILED:$?"
+              https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 3000 || true
             echo ""
             echo "=== /diagnose ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
-          } > /tmp/diagnose-results.txt
+              https://subss.theogpiratebot.to/diagnose 2>&1 || true
+          } > diagnose-results.txt
 
-          BODY=$(python3 -c "
-import json
-content = open('/tmp/diagnose-results.txt','r').read()
-print(json.dumps({'description':'deployed diagnosis','public':False,'files':{'diagnose-results.txt':{'content':content}}}))
-")
-
-          curl -s -w "\nHTTP_CODE:%{http_code}" -X POST \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github.v3+json" \
-            -d "$BODY" \
-            https://api.github.com/gists
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add diagnose-results.txt
+          git commit -m "diagnose: deployed endpoint results [skip ci]"
+          git push
