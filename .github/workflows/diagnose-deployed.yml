@@ -1,8 +1,7 @@
 name: Diagnose Deployed
 
 on:
-  push:
-    branches: [arena/32caeabc-dumb-broker]
+  workflow_dispatch:
 
 jobs:
   hit-endpoints:
@@ -39,6 +38,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b diagnose-results
           git add diagnose-results.txt
-          git commit -m "diagnose: deployed endpoint results [skip ci]"
-          git push
+          git commit -m "diagnose: deployed endpoint results"
+          git push origin diagnose-results --force
