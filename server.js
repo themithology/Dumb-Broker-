@@ -27,6 +27,14 @@ import { getInfo, downloadFromInfo } from '@resync-tv/yt-dlp';
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
 const VERSION = '1.0.0';
 
+// Ensure node_modules/.bin is on PATH so @resync-tv/yt-dlp can find the
+// yt-dlp binary (downloaded by postinstall) without manual setup.
+import { fileURLToPath as _f } from 'node:url';
+const _binDir = path.join(path.dirname(_f(import.meta.url)), 'node_modules', '.bin');
+if (!process.env.PATH.includes(_binDir)) {
+  process.env.PATH = _binDir + path.delimiter + process.env.PATH;
+}
+
 // --------------------------------------------------------------------------
 // Config (all from environment; nothing deployment-specific is hardcoded)
 // --------------------------------------------------------------------------
