@@ -17,13 +17,14 @@ Provisioning done.
   ✓ Player HTML uses raw <video> tag — correct
 
 --- Step 3: GET /stream/dfeUzm6KF4g (MP4 via yt-dlp through WARP) ---
-  status: 502
-  content-type: application/json; charset=utf-8
-FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
-  body: {
-  "error": "\nUsage: yt-dlp [OPTIONS] URL [URL...]\n\nyt-dlp: error: no such option: --download-timeout\n",
-  "key": "dfeUzm6KF4g"
-}
+  status: 200
+  content-type: video/mp4
+  ✓ MP4 stream serves successfully
+  content-length: 1930045
+  accept-ranges: bytes
+  range request: status=206, bytes=4096
+  content-range: bytes 0-4095/1930045
+  ✓ Range request returns data — LIVE STREAMING VERIFIED!
 
 --- Step 4: Verify WARP/wireproxy proxy wiring ---
   YTDLP_PROXY: socks5://127.0.0.1:40000
@@ -58,36 +59,33 @@ FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
     7. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
-11 peer(bmXO…fgyo) - Starting
-DEBUG: 2027/01/01 00:28:11 peer(bmXO…fgyo) - Routine: sequential receiver - started
-DEBUG: 2027/01/01 00:28:11 Routine: decryption worker 3 - started
-[wireproxy] DEBUG: 2027/01/01 00:28:11 Routine: decryption worker 1 - started
-DEBUG: 2027/01/01 00:28:11 peer(bmXO…fgyo) - Routine: sequential sender - started
-DEBUG: 2027/01/01 00:28:11 UDP bind has been updated
-DEBUG: 2027/01/01 00:28:11 Interface state was Down, requested Up, now Up
-DEBUG: 2027/01/01 00:28:11 Routine: receive incoming v6 - started
-DEBUG: 2027/01/01 00:28:11 Routine: receive incoming v4 - started
-[wireproxy] DEBUG: 2027/01/01 00:28:13 peer(bmXO…fgyo) - Sending handshake initiation
-[wireproxy] DEBUG: 2027/01/01 00:28:13 peer(bmXO…fgyo) - Received handshake response
-[wireproxy] 2027/01/01 00:28:17 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:18 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:20 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:21 Resolving address for www.youtube.com
+ed Up, now Up
+DEBUG: 2027/01/01 00:30:37 Routine: receive incoming v6 - started
+DEBUG: 2027/01/01 00:30:37 peer(bmXO…fgyo) - Routine: sequential receiver - started
+DEBUG: 2027/01/01 00:30:37 Routine: receive incoming v4 - started
+DEBUG: 2027/01/01 00:30:37 peer(bmXO…fgyo) - Routine: sequential sender - started
+[wireproxy] DEBUG: 2027/01/01 00:30:38 peer(bmXO…fgyo) - Sending handshake initiation
+[wireproxy] DEBUG: 2027/01/01 00:30:39 peer(bmXO…fgyo) - Received handshake response
+[wireproxy] 2027/01/01 00:30:42 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:44 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:45 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:47 Resolving address for www.youtube.com
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:28:22 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:24 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:25 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:26 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:48 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:50 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:51 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:53 Resolving address for www.youtube.com
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:28:27 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:28:29 Resolving address for www.youtube.com
-[ytdl] android_vr: extracted 4 format(s) (2605ms, code 0)
+[wireproxy] 2027/01/01 00:30:54 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:56 Resolving address for www.youtube.com
+[ytdl] android_vr: extracted 4 format(s) (2946ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
 [stream] WARP active — skipping embed path, using yt-dlp directly
 [dl] downloading dfeUzm6KF4g via default...
-[dl] dfeUzm6KF4g via default failed (code 2): 
-Usage: yt-dlp [OPTIONS] URL [URL...]
-
-yt-dlp: error: no such option: --download-timeout
-
+[wireproxy] 2027/01/01 00:30:57 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:30:59 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:31:00 Resolving address for manifest.googlevideo.com
+[wireproxy] 2027/01/01 00:31:00 Resolving address for rr1---sn-vgqsrnsr.googlevideo.com
+[dl] dfeUzm6KF4g downloaded: 1930045B via default
+[stream] WARP active — skipping embed path, using yt-dlp directly
 
