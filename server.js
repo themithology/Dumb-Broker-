@@ -67,8 +67,8 @@ const CONFIG = {
   // URL of the bgutil PO-token sidecar. Auto-started on port 4416.
   POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
   // yt-dlp extraction/download timeout (ms). Must be longer than the sum
-  // of yt-dlp's --socket-timeout + --download-timeout (20+30=50s), plus
-  // extraction time. 5 minutes gives ample room for a full download.
+  // of yt-dlp's --socket-timeout (20s) plus extraction + download time.
+  // 5 minutes gives ample room for a full download.
   YTDLP_TIMEOUT: Number(process.env.YTDLP_TIMEOUT) || 300000,
   // Path to a Netscape cookies.txt file for yt-dlp (bypasses YouTube
   // bot-check IP blocks on datacenter IPs). Optional — leave empty if
@@ -618,7 +618,6 @@ async function ytdlDownload(key) {
     // Hard socket/download timeouts so yt-dlp can't hang forever on a stalled
     // SOCKS5 connection through WARP. These bound the per-request time.
     '--socket-timeout', '20',
-    '--download-timeout', '30',
     // Progressive formats (video+audio in one file) don't need PO tokens.
     // 18 = 360p mp4, 22 = 720p mp4, 160 = 144p mp4. Try highest first,
     // fall through to lower. Avoids adaptive format PO-token issues.
