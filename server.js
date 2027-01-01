@@ -60,9 +60,10 @@ const CONFIG = {
   TRAILER_CACHE_TTL: Number(process.env.TRAILER_CACHE_TTL) || 600,
 };
 
-// VISIONOS InnerTube client context — copied from yt-dlp master / YoutubeExplode
-// PR #965. Returns plain (non-ciphered) stream URLs that work without a PO
-// token. Requires visitorData to avoid LOGIN_REQUIRED.
+// VISIONOS InnerTube client context — exact match to yt-dlp master _base.py
+// (Dec 2026). Returns plain (non-ciphered) stream URLs that work without a
+// PO token. Requires visitorData to avoid LOGIN_REQUIRED.
+// Note: yt-dlp does NOT include hl/gl in the VISIONOS context.
 const VISIONOS_CONTEXT = {
   client: {
     clientName: 'VISIONOS',
@@ -72,20 +73,31 @@ const VISIONOS_CONTEXT = {
     userAgent: CONFIG.VISIONOS_USER_AGENT,
     osName: 'visionOS',
     osVersion: '26.5.23O471',
-    hl: 'en',
-    gl: 'US',
   },
 };
 
 // ANDROID fallback context — for "made for kids" videos VISIONOS can't play.
-// Still returns muxed itag-18 URLs.
+// Values from yt-dlp master _base.py.
 const ANDROID_CONTEXT = {
   client: {
     clientName: 'ANDROID',
     clientVersion: '21.26.364',
     androidSdkVersion: 30,
-    hl: 'en',
-    gl: 'US',
+    userAgent: 'com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip',
+    osName: 'Android',
+    osVersion: '11',
+  },
+};
+
+// IOS fallback context — from yt-dlp master _base.py.
+const IOS_CONTEXT = {
+  client: {
+    clientName: 'IOS',
+    clientVersion: '20.10.4',
+    deviceModel: 'iPhone16,2',
+    userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    osName: 'iPhone',
+    osVersion: '18.3.2.22D82',
   },
 };
 
@@ -497,20 +509,19 @@ async function getWatchContext() {
   return fetchWatchContext();
 }
 
-// Call the InnerTube /player endpoint with the VISIONOS client (primary) or
-// ANDROID (fallback for kids videos). Returns the player response JSON.
-async function innertubePlayer(videoId, useAndroid = false) {
-  const context = useAndroid ? ANDROID_CONTEXT : VISIONOS_CONTEXT;
-  const clientVersion = useAndroid ? ANDROID_CONTEXT.client.clientVersion : CONFIG.VISIONOS_CLIENT_VERSION;
-  const ua = useAndroid
-    ? `com.google.android.youtube/${clientVersion} (Linux; U; Android 11) gzip`
-    : CONFIG.VISIONOS_USER_AGENT;
-  const clientId = useAndroid ? '3' : '101';
+// Call the InnerTube /player endpoint with the given client context.
+// Returns the player response JSON. Matches yt-dlp's request shape.
+async function innertubePlayer(videoId, client = 'visionos') {
+  const ctxMap = { visionos: VISIONOS_CONTEXT, android: ANDROID_CONTEXT, ios: IOS_CONTEXT };
+  const context = ctxMap[client] || VISIONOS_CONTEXT;
+  const clientVersion = context.client.clientVersion;
+  const ua = context.client.userAgent;
+  const clientId = client === 'visionos' ? '101' : client === 'android' ? '3' : '5';
 
   // VISIONOS needs visitorData + signatureTimestamp.
   let visitorData = null;
   let signatureTimestamp = null;
-  if (!useAndroid) {
+  if (client === 'visionos') {
     const watchCtx = await getWatchContext();
     visitorData = watchCtx.visitorData;
     signatureTimestamp = watchCtx.signatureTimestamp;
@@ -520,7 +531,7 @@ async function innertubePlayer(videoId, useAndroid = false) {
   if (visitorData) {
     payload.context.client.visitorData = visitorData;
   }
-  if (signatureTimestamp && !useAndroid) {
+  if (signatureTimestamp && client === 'visionos') {
     payload.playbackContext = {
       contentPlaybackContext: { signatureTimestamp },
     };
@@ -531,6 +542,7 @@ async function innertubePlayer(videoId, useAndroid = false) {
     'User-Agent': ua,
     'X-YouTube-Client-Name': clientId,
     'X-YouTube-Client-Version': clientVersion,
+    'X-Goog-Api-Format-Version': '2',
     'Accept': '*/*',
     'Origin': 'https://www.youtube.com',
     'Referer': 'https://www.youtube.com/',
@@ -539,7 +551,7 @@ async function innertubePlayer(videoId, useAndroid = false) {
     'Sec-Fetch-Dest': 'empty',
   };
   if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
-  if (!useAndroid) headers['Cookie'] = VISIONOS_CONSENT_COOKIE;
+  if (client === 'visionos') headers['Cookie'] = VISIONOS_CONSENT_COOKIE;
 
   const res = await fetch(`${INNERTUBE_BASE}?prettyPrint=false`, {
     method: 'POST',
@@ -552,7 +564,7 @@ async function innertubePlayer(videoId, useAndroid = false) {
   // Log playability status for diagnostics.
   const status = data?.playabilityStatus?.status;
   if (status && status !== 'OK') {
-    console.warn(`[innertube] ${videoId}: playability=${status}, reason=${data?.playabilityStatus?.reason || data?.playabilityStatus?.message || 'unknown'}`);
+    console.warn(`[innertube] ${videoId} (${client}): playability=${status}, reason=${data?.playabilityStatus?.reason || data?.playabilityStatus?.message || data?.playabilityStatus?.errorScreen?.playerErrorMessageRenderer?.subtext?.simpleText || 'unknown'}`);
   }
   return data;
 }
@@ -632,20 +644,29 @@ async function fetchTrailerKeys(tmdbId, kind) {
 }
 
 // Resolve a YouTube video key to a full player response, trying VISIONOS
-// first then ANDROID fallback. Returns { response, client } or null.
+// first, then IOS, then ANDROID. Returns { response, client } or null.
 async function resolvePlayable(videoKey) {
   // VISIONOS first (no PO token, plain URLs).
   try {
-    const resp = await innertubePlayer(videoKey, false);
+    const resp = await innertubePlayer(videoKey, 'visionos');
     if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
       return { response: resp, client: 'VISIONOS' };
     }
   } catch (e) {
     console.warn(`[innertube] VISIONOS failed for ${videoKey}: ${e.message}`);
   }
+  // IOS fallback.
+  try {
+    const resp = await innertubePlayer(videoKey, 'ios');
+    if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
+      return { response: resp, client: 'IOS' };
+    }
+  } catch (e) {
+    console.warn(`[innertube] IOS failed for ${videoKey}: ${e.message}`);
+  }
   // ANDROID fallback (kids videos VISIONOS can't play).
   try {
-    const resp = await innertubePlayer(videoKey, true);
+    const resp = await innertubePlayer(videoKey, 'android');
     if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
       return { response: resp, client: 'ANDROID' };
     }
