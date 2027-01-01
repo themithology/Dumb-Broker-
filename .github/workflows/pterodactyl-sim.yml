@@ -181,8 +181,10 @@ jobs:
             exit 1
           fi
 
-          # Save logs for debugging
-          docker logs ptero-test > ptero-sim-logs.txt 2>&1
+          # Save logs for debugging — remove stale file first so failed
+          # docker logs doesn't leave old content behind.
+          rm -f ptero-sim-logs.txt
+          docker logs ptero-test > ptero-sim-logs.txt 2>&1 || echo "(docker logs failed — container may have exited)" >> ptero-sim-logs.txt
 
       - name: Upload diagnostic report
         if: always()
