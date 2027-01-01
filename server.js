@@ -614,23 +614,22 @@ async function ytdlDownload(key) {
   const outPath = path.join(DOWNLOAD_DIR, `${key}.mp4`);
   const url = `https://www.youtube.com/watch?v=${key}`;
   const args = ['--no-playlist', '--no-warnings', '--no-cache', '--no-part',
-    // JS runtime for n-challenge — the standalone binary needs this to
-    // solve YouTube's JavaScript challenge, which some adaptive clients
-    // require for format extraction.
-    '--js-runtimes', 'node',
+    // TLS fingerprinting: makes requests look like real Chrome, bypassing
+    // YouTube's TLS-level bot detection. This is the KEY flag — without it,
+    // ALL player clients hit "Sign in to confirm you're not a bot" on
+    // datacenter/Cloudflare IPs. With it, adaptive clients bypass the gate.
+    '--impersonate', 'chrome',
     '--sleep-requests', '1',
     '--retries', '3',
     '--fragment-retries', '3',
     // Hard socket/download timeouts so yt-dlp can't hang forever on a stalled
     // SOCKS5 connection through WARP. These bound the per-request time.
     '--socket-timeout', '20',
-    // ffmpeg for merging adaptive formats (bestvideo+bestaudio).
-    // Falls back to ffmpeg on PATH if the provisioned binary is missing.
+    // ffmpeg for merging adaptive formats. Let yt-dlp pick default formats
+    // (best video + best audio + merge) — explicit -f selectors like
+    // bestvideo+bestaudio cause "Requested format is not available" with
+    // tv_downgraded/android_vr/mweb clients.
     '--ffmpeg-location', CONFIG.FFMPEG_PATH,
-    // Adaptive formats (separate video/audio) from tv_downgraded/android_vr/
-    // mweb/web_embedded need bestvideo+bestaudio + merge. "best" fallback
-    // covers progressive formats (18/22/160) that have video+audio combined.
-    '-f', 'bestvideo+bestaudio/best',
     '--merge-output-format', 'mp4',
     '-o', outPath,
   ];
