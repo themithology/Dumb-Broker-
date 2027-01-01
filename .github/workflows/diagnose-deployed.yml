@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hit deployed endpoints
+      - name: Hit endpoints and create issue (single step)
         run: |
           {
             echo "=== /p/dfeUzm6KF4g ==="
@@ -32,16 +32,8 @@ jobs:
               https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
           } > diagnose-results.txt
 
-      - name: Create diagnostics Issue from results
-        if: always()
-        run: |
-          if [ -f diagnose-results.txt ]; then
-            BODY=$(cat diagnose-results.txt)
-            gh issue create \
-              --title "[diagnose-deployed] Results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --body "$BODY"
-          else
-            gh issue create \
-              --title "[diagnose-deployed] Results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --body "No results file was written. The workflow crashed before completing."
-          fi
+          BODY=$(cat diagnose-results.txt)
+          gh issue create \
+            --title "[diagnose-deployed] Results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --body "$BODY"
+          exit 0
