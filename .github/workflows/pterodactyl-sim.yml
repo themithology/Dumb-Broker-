@@ -108,18 +108,52 @@ jobs:
           docker exec ptero-test bash -c 'ls -la /home/container/deps/warp/' 2>&1
           echo ""
 
-          # Test streaming
+          # Test streaming — FAIL if video doesn't play
           echo "=== Testing /stream/:key ==="
-          curl -s -o /dev/null -w "status: %{http_code}, size: %{size_download}\n" \
-            --max-time 60 \
-            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1
+          STREAM_RESULT=$(curl -s -o /tmp/stream-test.mp4 -w "%{http_code}|%{size_download}|%{content_type}" \
+            --max-time 90 \
+            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1)
+          STREAM_STATUS=$(echo "$STREAM_RESULT" | cut -d'|' -f1)
+          STREAM_SIZE=$(echo "$STREAM_RESULT" | cut -d'|' -f2)
+          STREAM_TYPE=$(echo "$STREAM_RESULT" | cut -d'|' -f3)
+          echo "stream status: $STREAM_STATUS, size: $STREAM_SIZE bytes, type: $STREAM_TYPE"
 
-          # Test range request
+          if [ "$STREAM_STATUS" = "200" ] && [ "$STREAM_SIZE" -gt 1000 ]; then
+            echo "✓ VIDEO STREAMING VERIFIED — /stream/:key returns 200 with real video data"
+          else
+            echo "✗ VIDEO STREAMING FAILED — status $STREAM_STATUS, size $STREAM_SIZE"
+            echo "Server logs:"
+            docker logs ptero-test 2>&1 | tail -30
+            exit 1
+          fi
+
+          # Test range request — FAIL if range doesn't work
           echo "=== Testing range request ==="
-          curl -s -o /dev/null -w "status: %{http_code}, size: %{size_download}\n" \
+          RANGE_RESULT=$(curl -s -o /tmp/range-test.mp4 -w "%{http_code}|%{size_download}" \
             -H "Range: bytes=0-4095" \
             --max-time 60 \
-            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1
+            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1)
+          RANGE_STATUS=$(echo "$RANGE_RESULT" | cut -d'|' -f1)
+          RANGE_SIZE=$(echo "$RANGE_RESULT" | cut -d'|' -f2)
+          echo "range status: $RANGE_STATUS, size: $RANGE_SIZE bytes"
+
+          if [ "$RANGE_STATUS" = "206" ] && [ "$RANGE_SIZE" -gt 0 ]; then
+            echo "✓ RANGE REQUEST VERIFIED — 206 with $RANGE_SIZE bytes (seekable video)"
+          else
+            echo "✗ RANGE REQUEST FAILED — status $RANGE_STATUS, size $RANGE_SIZE"
+            exit 1
+          fi
+
+          # Verify the downloaded file is a real MP4
+          echo "=== Verifying MP4 file ==="
+          FILE_MAGIC=$(xxd -l 4 /tmp/stream-test.mp4 2>/dev/null | head -1)
+          echo "file header: $FILE_MAGIC"
+          if echo "$FILE_MAGIC" | grep -q "ftyp"; then
+            echo "✓ Valid MP4 file — video will play in browser"
+          else
+            echo "✗ Not a valid MP4 file"
+            exit 1
+          fi
 
           # Save logs for debugging
           docker logs ptero-test 2>&1 > ptero-sim-logs.txt
