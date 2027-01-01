@@ -8,7 +8,7 @@ jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
     steps:
-      - name: Hit deployed endpoints and print results
+      - name: Hit deployed endpoints
         run: |
           {
             echo "=== /p/dfeUzm6KF4g ==="
@@ -25,14 +25,30 @@ jobs:
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
               https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
-          } | tee /tmp/diagnose-results.txt
+          } > /tmp/diagnose-results.txt
 
-      - name: Create issue via REST API
+      - name: Upload results via Contents API
         run: |
-          BODY=$(python3 -c "import json,sys; print(json.dumps({'title':'[diagnose-deployed] Results','body':open('/tmp/diagnose-results.txt').read()}))")
-          RESP=$(curl -s -w "\nHTTP_CODE:%{http_code}" -X POST \
+          RESULTS=$(cat /tmp/diagnose-results.txt)
+          # Get current file contents to compute SHA
+          SHA=$(curl -s \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             -H "Accept: application/vnd.github.v3+json" \
-            -d "$BODY" \
-            https://api.github.com/repos/themithology/Dumb-Broker-/issues)
-          echo "API Response: $RESP"
+            "https://api.github.com/repos/themithology/Dumb-Broker-/contents/diagnose-results.txt?ref=arena/32caeabc-dumb-broker" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('sha',''))")
+
+          JSON_BODY=$(python3 -c "
+import json, base64
+content = open('/tmp/diagnose-results.txt','rb').read()
+print(json.dumps({
+    'message': 'deployed endpoint diagnosis results',
+    'content': base64.b64encode(content).decode(),
+    'branch': 'arena/32caeabc-dumb-broker',
+    'sha': '$SHA' if '$SHA' else None
+}))
+")
+
+          curl -s -X PUT \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" \
+            -d "$JSON_BODY" \
+            "https://api.github.com/repos/themithology/Dumb-Broker-/contents/diagnose-results.txt"
