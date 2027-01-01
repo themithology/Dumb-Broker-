@@ -40,6 +40,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install yt-dlp
+        run: pip install --break-system-packages yt-dlp
       - name: Run live trailer streaming test
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
