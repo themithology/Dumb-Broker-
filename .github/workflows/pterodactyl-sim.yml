@@ -79,9 +79,15 @@ jobs:
           echo "Waiting for provisioning (yt-dlp + WARP)..."
           for i in $(seq 1 120); do
             LOGS=$(docker logs ptero-test 2>&1)
-            if echo "$LOGS" | grep -q "yt-dlp ready" && echo "$LOGS" | grep -qE "WARP tunnel verified|WARP proxy already running"; then
-              echo "Provisioning complete after ${i}s"
-              break
+            if echo "$LOGS" | grep -q "yt-dlp ready"; then
+              if echo "$LOGS" | grep -q "WARP disabled"; then
+                echo "Provisioning complete after ${i}s (WARP disabled)"
+                break
+              fi
+              if echo "$LOGS" | grep -qE "WARP tunnel verified|WARP proxy already running"; then
+                echo "Provisioning complete after ${i}s"
+                break
+              fi
             fi
             if echo "$LOGS" | grep -qE "yt-dlp could not be downloaded|WARP could not"; then
               echo "Provisioning FAILED"
