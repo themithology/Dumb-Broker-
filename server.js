@@ -75,44 +75,92 @@ async function downloadYtDlp() {
   }
 
   console.log(`[yt-dlp] Binary missing, downloading for ${platform()}/${arch()}...`);
-  const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
 
-  const download = (retries = 1) => {
-    const file = fs.createWriteStream(binPath);
-    const req = https.get(url, { timeout: 8000 }, (res) => {
-      if (res.statusCode === 302 || res.statusCode === 301) {
+  // Download with proper redirect following (GitHub releases redirect to
+  // objects.githubusercontent.com — the Location header must be followed).
+  const download = (url, retries = 3) => {
+    return new Promise((resolve) => {
+      fs.mkdirSync(_binDir, { recursive: true });
+      const file = fs.createWriteStream(binPath);
+      const req = https.get(url, { timeout: 30000, headers: { 'User-Agent': 'curl/8.0' } }, (res) => {
+        // Follow redirects
+        if (res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 307 || res.statusCode === 308) {
+          file.close();
+          try { fs.unlinkSync(binPath); } catch {}
+          const redirect = res.headers.location;
+          if (!redirect) {
+            console.error('[yt-dlp] Download failed: redirect with no Location header');
+            resolve();
+            return;
+          }
+          if (retries > 0) {
+            console.log(`[yt-dlp] Following redirect (${retries} left)...`);
+            download(redirect, retries - 1).then(resolve);
+          } else {
+            console.error('[yt-dlp] Download failed: too many redirects');
+            resolve();
+          }
+          return;
+        }
+        if (res.statusCode !== 200) {
+          file.close();
+          try { fs.unlinkSync(binPath); } catch {}
+          if (retries > 0) {
+            console.log(`[yt-dlp] Download got HTTP ${res.statusCode}, retrying (${retries} left)...`);
+            setTimeout(() => download(url, retries - 1).then(resolve), 2000);
+          } else {
+            console.error(`[yt-dlp] Download failed: HTTP ${res.statusCode}`);
+            resolve();
+          }
+          return;
+        }
+        // Success — stream to file
+        res.pipe(file);
+        file.on('finish', () => file.close(() => {
+          try {
+            fs.chmodSync(binPath, 0o755);
+            // Verify it actually works
+            const verify = spawnSync(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+            if (verify.status === 0) {
+              const ver = (verify.stdout || '').toString().trim();
+              console.log(`[yt-dlp] Binary installed and verified (v${ver})`);
+            } else {
+              console.error('[yt-dlp] Binary downloaded but verification failed');
+            }
+          } catch (e) {
+            console.error(`[yt-dlp] Binary downloaded but chmod failed: ${e.message}`);
+          }
+          resolve();
+        }));
+      });
+      req.on('error', (e) => {
         file.close();
-        fs.unlinkSync(binPath);
-        return download(retries - 1);
-      }
-      if (res.statusCode !== 200) {
+        try { fs.unlinkSync(binPath); } catch {}
+        if (retries > 0) {
+          console.log(`[yt-dlp] Download error (${e.message}), retrying (${retries} left)...`);
+          setTimeout(() => download(url, retries - 1).then(resolve), 2000);
+        } else {
+          console.error(`[yt-dlp] Download failed: ${e.message}`);
+          resolve();
+        }
+      });
+      req.on('timeout', () => {
+        req.destroy();
         file.close();
-        fs.unlinkSync(binPath);
-        if (retries > 0) setTimeout(() => download(retries - 1), 1000);
-        else console.error('[yt-dlp] Download failed: HTTP ' + res.statusCode);
-        return;
-      }
-      res.pipe(file);
-      file.on('finish', () => file.close(() => {
-        fs.chmodSync(binPath, 0o755);
-        console.log(`[yt-dlp] Binary installed at ${binPath}`);
-      }));
-    });
-    req.on('error', () => {
-      file.close();
-      try { fs.unlinkSync(binPath); } catch {}
-      if (retries > 0) setTimeout(() => download(retries - 1), 1000);
-      else console.error('[yt-dlp] Download failed — server will retry on next restart');
-    });
-    req.on('timeout', () => {
-      req.destroy();
-      if (retries > 0) setTimeout(() => download(retries - 1), 1000);
-      else console.error('[yt-dlp] Download timeout — server will retry on next restart');
+        try { fs.unlinkSync(binPath); } catch {}
+        if (retries > 0) {
+          console.log(`[yt-dlp] Download timeout, retrying (${retries} left)...`);
+          setTimeout(() => download(url, retries - 1).then(resolve), 2000);
+        } else {
+          console.error('[yt-dlp] Download timed out — will retry on next request');
+          resolve();
+        }
+      });
     });
   };
 
-  fs.mkdirSync(_binDir, { recursive: true });
-  download();
+  const startUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
+  await download(startUrl);
 }
 
 // Track the download promise so handlers can wait for yt-dlp to be ready.
@@ -1475,8 +1523,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// yt-dlp binary is downloaded lazily on first /formats or /stream request
-// via ensureYtDlp(). Server starts immediately without waiting.
+// yt-dlp binary: downloaded in the background at startup so the server
+// starts immediately (Pterodactyl won't restart on a slow download).
+// Also re-attempted lazily on first /formats or /stream request via
+// ensureYtDlp() if the background download hasn't completed yet.
 
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   console.log(`subtitles-api listening on ${CONFIG.HOST}:${CONFIG.PORT}`);
@@ -1487,5 +1537,13 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
     console.warn('[warn] UPSTREAM_BASE not set — no subtitle source configured.');
   } else {
     console.log(`[info] upstream sources: ${CONFIG.UPSTREAM_BASE.join(', ')}`);
+  }
+  // Kick off yt-dlp download in the background — non-blocking.
+  // Set ytDlpReadyPromise so ensureYtDlp() awaits the same download
+  // instead of starting a duplicate.
+  if (!ytDlpReadyPromise) {
+    ytDlpReadyPromise = downloadYtDlp().catch((e) => {
+      console.error(`[yt-dlp] Background download failed: ${e.message || e}`);
+    });
   }
 });
