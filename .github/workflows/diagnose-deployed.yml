@@ -12,6 +12,7 @@ jobs:
     steps:
       - name: Hit deployed endpoints and create issue
         run: |
+          set +e
           {
             echo "=== /p/dfeUzm6KF4g ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
@@ -29,8 +30,13 @@ jobs:
               https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
           } > /tmp/diagnose-results.txt
 
+          echo "--- Results file ---"
+          cat /tmp/diagnose-results.txt
+          echo "--- End results ---"
+
           gh issue create \
             --title "[diagnose-deployed] $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --body "$(cat /tmp/diagnose-results.txt)"
+            --body "$(cat /tmp/diagnose-results.txt)" \
+            2>&1 || echo "GH_ISSUE_CREATE_FAILED:$?"
 
           exit 0
