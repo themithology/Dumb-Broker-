@@ -164,35 +164,89 @@ async function main() {
   fs.writeFileSync(path.join(ROOT, 'trailer-live-results.txt'), log.join('\n') + '\n');
   say(`\nResults written to trailer-live-results.txt`);
 
-  // Create a GitHub Issue with the results so they're accessible via API.
+  // Push diagnostics to a branch via GitHub API so they're accessible.
   try {
     const token = process.env.GITHUB_TOKEN;
     const repo = process.env.GITHUB_REPOSITORY;
     if (token && repo) {
-      const resultsSummary = log.join('\n');
-      const issueRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+      const [owner, repoName] = repo.split('/');
+      const content = Buffer.from(log.join('\n')).toString('base64');
+      const branch = 'trailer-diagnostics';
+
+      // Get the current ref for the branch (or use empty tree if not exists)
+      const refRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/ref/heads/${branch}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+      });
+
+      let parentSha = null;
+      if (refRes.ok) {
+        const ref = await refRes.json();
+        parentSha = ref.object.sha;
+      }
+
+      // Create a tree with the diagnostics file
+      const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/trees`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          title: `[trailer-live] Test results ${new Date().toISOString()}`,
-          body: resultsSummary,
+          tree: [{ path: 'trailer-live-results.txt', mode: '100644', type: 'blob', content }],
+          parent: parentSha || undefined,
         }),
       });
-      if (issueRes.ok) {
-        const issue = await issueRes.json();
-        say(`\nIssue created: ${issue.html_url}`);
-        fs.writeFileSync(path.join(ROOT, 'issue-url.txt'), issue.html_url);
+      const tree = await treeRes.json();
+      if (tree.sha) {
+        // Create commit
+        const commitRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/commits`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: `trailer-live diagnostics ${new Date().toISOString()}`,
+            tree: tree.sha,
+            parents: parentSha ? [parentSha] : [],
+          }),
+        });
+        const commit = await commitRes.json();
+        if (commit.sha) {
+          // Update or create the branch ref
+          if (parentSha) {
+            await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/refs/heads/${branch}`, {
+              method: 'PATCH',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: 'application/vnd.github+json',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ sha: commit.sha }),
+            });
+          } else {
+            await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/refs`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: 'application/vnd.github+json',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }),
+            });
+          }
+          say(`\nDiagnostics pushed to branch: ${branch}`);
+        } else {
+          say(`\nCommit creation failed: ${JSON.stringify(commit).slice(0, 200)}`);
+        }
       } else {
-        say(`\nIssue creation failed: HTTP ${issueRes.status}`);
+        say(`\nTree creation failed: ${JSON.stringify(tree).slice(0, 200)}`);
       }
     }
   } catch (e) {
-    say(`\nIssue creation error: ${e.message}`);
+    say(`\nDiagnostics push error: ${e.message}`);
   }
 
   process.exit(failed > 0 ? 1 : 0);
