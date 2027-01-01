@@ -642,11 +642,14 @@ async function ytdlDownload(key) {
     args.push('--proxy', CONFIG.YTDLP_PROXY);
   }
   args.push(url);
-  // Player clients: "web" properly requests PO-tokens from the bgutil-pot
-  // sidecar, which YouTube requires to download from googlevideo.com on
-  // datacenter/Cloudflare IPs. Without it, googlevideo.com returns 403.
-  // Fall through to web_embedded and default if web fails.
-  const clients = ['web', 'web_embedded', 'default'];
+  // Player clients: YouTube's "Sign in to confirm you're not a bot" is an
+  // IP-reputation gate that fires before PO-tokens are even generated. The
+  // "web" and "default" clients are the most likely to trigger it on
+  // datacenter/Cloudflare IPs. tv_downgraded, android_vr, and mweb use
+  // different API endpoints that bypass the bot gate without PO tokens.
+  // web_embedded is the most reliable anonymous fallback per yt-dlp docs.
+  // "web" is kept last as a PO-token-based fallback.
+  const clients = ['tv_downgraded', 'android_vr', 'mweb', 'web_embedded', 'web'];
   let lastErr = '';
   for (const client of clients) {
     if (client !== 'default') {
