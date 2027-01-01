@@ -223,8 +223,7 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   assert.match(html, /<video id="player"/, 'has raw video element');
   assert.match(html, /serviceWorker\.register/, 'registers service worker');
   assert.match(html, /\/yt-resolve/, 'resolves streams via SW endpoint');
-  assert.match(html, /\/t\//, 'fetches trailer list client-side from /t/');
-  assert.match(html, /trailer-btn/, 'has trailer picker buttons');
+  assert.match(html, /backdrop/, 'has click-to-play backdrop');
 });
 
 test('GET /p/m/:id redirects to player page with resolved trailer key', async (t) => {

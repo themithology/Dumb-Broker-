@@ -958,13 +958,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
 .backdrop .play:hover{transform:scale(1.1);background:rgba(255,255,255,.25)}
 .backdrop .play svg{width:28px;height:28px;fill:#fff}
 .backdrop .label{position:absolute;bottom:16px;left:20px;font-size:14px;color:#ccc}
-.trailer-list{padding:16px 20px;max-width:960px;width:100%;margin:0 auto}
-.trailer-list h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#888;margin-bottom:10px}
-.trailers{display:flex;flex-wrap:wrap;gap:8px}
-.trailer-btn{padding:8px 14px;border-radius:6px;border:1px solid #333;background:#1a1a1a;color:#ddd;font-size:13px;cursor:pointer;transition:all .15s;text-align:left}
-.trailer-btn:hover{border-color:#555;background:#222}
-.trailer-btn.active{border-color:#e50914;background:#2a0a0c;color:#fff}
-.trailer-btn .type{font-size:11px;color:#666;display:block;margin-top:2px}
 .status{padding:10px 20px;text-align:center;color:#888;font-size:13px}
 .error{padding:10px 20px;text-align:center;color:#e50914;font-size:13px}
 </style>
@@ -985,10 +978,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   <audio id="audio" style="display:none"></audio>
 </div>
 <div class="status" id="status"></div>
-<div class="trailer-list" id="listWrap" style="display:none">
-  <h2>Trailers</h2>
-  <div class="trailers" id="trailers"></div>
-</div>
 <script>
 (function(){
   var key = location.pathname.replace(/\/p\/?(.+)$/, '$1').split('/')[0];
@@ -997,13 +986,9 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   var audio = document.getElementById('audio');
   var backdropLabel = document.getElementById('backdropLabel');
   var status = document.getElementById('status');
-  var listWrap = document.getElementById('listWrap');
-  var trailersEl = document.getElementById('trailers');
   var countEl = document.getElementById('count');
-  var trailers = [];
-  var currentIdx = 0;
-  var loaded = false;
   var adaptive = false;
+  var playing = false;
 
   // Register the service worker (handles InnerTube calls + media proxy).
   if ('serviceWorker' in navigator) {
@@ -1012,59 +997,22 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     });
   }
 
-  function loadTrailers() {
-    // Resolve the trailer list from our server (TMDB). The server does NOT
-    // call YouTube — it only queries TMDB for YouTube video keys.
-    fetch('/t/' + key, { headers: { 'Accept': 'application/json' } })
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        if (!data || !data.trailers || data.trailers.length === 0) {
-          status.textContent = 'No trailers found.';
-          return;
-        }
-        trailers = data.trailers;
-        countEl.textContent = data.count + ' trailer' + (data.count !== 1 ? 's' : '');
-        if (data.best) {
-          var bestIdx = trailers.findIndex(function(t){ return t.key === data.best.key; });
-          if (bestIdx >= 0) currentIdx = bestIdx;
-        }
-        renderTrailers();
-        loaded = true;
-      })
-      .catch(function(e) {
-        status.textContent = 'Failed to load trailers: ' + e.message;
-      });
-  }
-
-  function renderTrailers() {
-    trailersEl.innerHTML = '';
-    trailers.forEach(function(t, i) {
-      var btn = document.createElement('button');
-      btn.className = 'trailer-btn' + (i === currentIdx ? ' active' : '');
-      btn.innerHTML = escapeHtml(t.name || ('Trailer ' + (i+1))) +
-        '<span class="type">' + (t.type || 'Trailer') + '</span>';
-      btn.onclick = function() {
-        currentIdx = i;
-        renderTrailers();
-        play();
-      };
-      trailersEl.appendChild(btn);
-    });
-  }
+  countEl.textContent = key;
 
   function play() {
-    if (!loaded || !trailers[currentIdx]) return;
-    var t = trailers[currentIdx];
-    backdropLabel.textContent = t.name || t.key;
+    if (playing) return;
+    playing = true;
+    backdropLabel.textContent = key;
     status.textContent = 'Resolving stream…';
 
     // Wait for the service worker to be ready, then resolve via SW.
     navigator.serviceWorker.ready.then(function() {
-      fetch('/yt-resolve?id=' + t.key)
+      fetch('/yt-resolve?id=' + key)
         .then(function(r) { return r.json(); })
         .then(function(data) {
           if (data.error) {
             status.textContent = 'Resolve failed: ' + data.error;
+            playing = false;
             return;
           }
           status.textContent = '';
@@ -1072,7 +1020,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
           video.style.display = 'block';
 
           if (data.adaptive) {
-            // Separate video + audio elements with drift correction.
             adaptive = true;
             video.src = data.video;
             audio.src = data.audio;
@@ -1080,7 +1027,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
             audio.play();
             startDriftCorrection();
           } else {
-            // Single muxed URL — simplest path.
             adaptive = false;
             video.src = data.video;
             video.play();
@@ -1088,7 +1034,11 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
         })
         .catch(function(e) {
           status.textContent = 'Play failed: ' + e.message;
+          playing = false;
         });
+    }).catch(function(e) {
+      status.textContent = 'Service worker not ready: ' + e.message;
+      playing = false;
     });
   }
 
@@ -1105,19 +1055,30 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     }, 500);
   }
 
+  // Handle video playback errors (e.g. format not supported, blocked).
+  video.addEventListener('error', function() {
+    if (video.error && video.error.code) {
+      status.textContent = 'Video error: ' + video.error.message + ' (code ' + video.error.code + ')';
+      playing = false;
+    }
+  });
+
+  // Show error if the video stalls and never starts.
+  var stallTimer = setTimeout(function() {
+    if (playing && video.currentTime === 0 && video.paused) {
+      status.textContent = 'Video stalled — YouTube may have blocked this stream.';
+    }
+  }, 8000);
+  video.addEventListener('playing', function() {
+    clearTimeout(stallTimer);
+  });
+
   backdrop.onclick = play;
-
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, function(c) {
-      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
-    });
-  }
-
-  loadTrailers();
 })();
 </script>
 </body>
 </html>`;
+
 }
 
 // --------------------------------------------------------------------------
