@@ -77,9 +77,9 @@ async function downloadYtDlp() {
   console.log(`[yt-dlp] Binary missing, downloading for ${platform()}/${arch()}...`);
   const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
 
-  const download = (retries = 3) => {
+  const download = (retries = 1) => {
     const file = fs.createWriteStream(binPath);
-    const req = https.get(url, { timeout: 30000 }, (res) => {
+    const req = https.get(url, { timeout: 8000 }, (res) => {
       if (res.statusCode === 302 || res.statusCode === 301) {
         file.close();
         fs.unlinkSync(binPath);
@@ -88,8 +88,8 @@ async function downloadYtDlp() {
       if (res.statusCode !== 200) {
         file.close();
         fs.unlinkSync(binPath);
-        if (retries > 0) setTimeout(() => download(retries - 1), 2000);
-        else { console.error('[yt-dlp] Download failed: HTTP ' + res.statusCode); }
+        if (retries > 0) setTimeout(() => download(retries - 1), 1000);
+        else console.error('[yt-dlp] Download failed: HTTP ' + res.statusCode);
         return;
       }
       res.pipe(file);
@@ -101,13 +101,13 @@ async function downloadYtDlp() {
     req.on('error', () => {
       file.close();
       try { fs.unlinkSync(binPath); } catch {}
-      if (retries > 0) setTimeout(() => download(retries - 1), 2000);
-      else { console.error('[yt-dlp] Download failed'); }
+      if (retries > 0) setTimeout(() => download(retries - 1), 1000);
+      else console.error('[yt-dlp] Download failed — server will retry on next restart');
     });
     req.on('timeout', () => {
       req.destroy();
-      if (retries > 0) setTimeout(() => download(retries - 1), 2000);
-      else { console.error('[yt-dlp] Download timeout'); }
+      if (retries > 0) setTimeout(() => download(retries - 1), 1000);
+      else console.error('[yt-dlp] Download timeout — server will retry on next restart');
     });
   };
 
@@ -116,14 +116,15 @@ async function downloadYtDlp() {
 }
 
 // Track the download promise so handlers can wait for yt-dlp to be ready.
-// Timeout after 60s — if download hasn't finished, proceed anyway (binary
-// may already exist or be unavailable; don't block requests forever).
+// Short timeout (15s) — if download can't complete quickly, proceed anyway
+// rather than hanging requests. Pterodactyl restarts on timeout, creating
+// a loop if we block too long.
 let ytDlpReadyPromise = null;
 function ensureYtDlp() {
   if (!ytDlpReadyPromise) {
     ytDlpReadyPromise = Promise.race([
       downloadYtDlp().catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 60000)),
+      new Promise((resolve) => setTimeout(resolve, 15000)),
     ]);
   }
   return ytDlpReadyPromise;
@@ -1001,11 +1002,6 @@ async function handleTrailers(req, res, u, id, kindFilter) {
     return send(res, 404, { error: 'no trailers found', id });
   }
 
-  // The server resolves trailer keys from TMDB only — zero YouTube calls.
-  // The client (player page) plays videos via YouTube's embed iframe, so the
-  // server's IP is never involved in video delivery. This bypasses YouTube's
-  // datacenter-IP bot gate entirely (confirmed by Vela #81, movie-aggregator
-  // PR #6, home-streamer PR #7, Dec 2026).
   // Normalize protocol — X-Forwarded-Proto sends "https" (no colon), but
   // u.protocol is "https:" (with colon). Ensure the colon is present.
   const proto = (req.headers['x-forwarded-proto'] || u.protocol).replace(/\/$/, '') + ':';
@@ -1013,7 +1009,7 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   // Pick the best trailer: first official Trailer-type result.
   const best = trailers.find((t) => t.type === 'Trailer') || trailers[0];
 
-  // Provide embed + player URLs for the best trailer. No InnerTube call needed.
+  // Provide player URL for the best trailer. yt-dlp streams via /p/:key.
   const bestStream = {
     key: best.key,
     client: null,
@@ -1021,7 +1017,6 @@ async function handleTrailers(req, res, u, id, kindFilter) {
     audio: null,
     stream_url: null,
     player_url: `${origin}/p/${best.key}`,
-    embed_url: `https://www.youtube-nocookie.com/embed/${best.key}?autoplay=1&rel=0&modestbranding=1`,
   };
 
   const body = JSON.stringify({
@@ -1372,8 +1367,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Download yt-dlp binary in the background if missing, start server immediately.
-ensureYtDlp(); // fire-and-forget — server starts without waiting
+// yt-dlp binary is downloaded lazily on first /formats or /stream request
+// via ensureYtDlp(). Server starts immediately without waiting.
 
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   console.log(`subtitles-api listening on ${CONFIG.HOST}:${CONFIG.PORT}`);

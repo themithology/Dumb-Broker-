@@ -276,7 +276,8 @@ test('GET /t/:id returns trailer list with player URLs', async (t) => {
   assert.equal(body.best.site, 'youtube');
   assert.equal(body.stream_url, null, 'no server-side stream (client-side SW resolution)');
   assert.ok(body.player_url.includes('/p/dQw4w9WgXcQ'), 'player_url points at player page');
-  assert.ok(body.stream_info.embed_url.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'embed_url provided');
+  assert.ok(body.stream_info.player_url.includes('/p/dQw4w9WgXcQ'), 'player_url points at player page');
+  assert.equal(body.stream_info.embed_url, undefined, 'no embed_url (yt-dlp player only)');
   assert.equal(body.stream_info.client, null, 'no InnerTube client (server does not call YouTube)');
   assert.ok(Array.isArray(body.trailers));
 });

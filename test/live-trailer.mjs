@@ -105,9 +105,8 @@ async function main() {
     record('streams via /stream/', html.includes('/stream/'), 'yt-dlp streaming endpoint');
 
     // 3. /formats/:key — yt-dlp format list endpoint.
-    // Use a known-working video key (dQw4w9WgXcQ) — the TMDB trailer key
-    // may be bot-gated on datacenter IPs depending on the video.
-    const testKey = 'dQw4w9WgXcQ';
+    // Use the REAL trailer key from step [1] — testing the actual production flow.
+    const testKey = key;
     say('\n[3] GET /formats/:key — yt-dlp format resolution (using ' + testKey + ')');
     r = await fetch(`http://127.0.0.1:${srv.port}/formats/${testKey}`, { signal: AbortSignal.timeout(30000) });
     const fmtBody = await r.json().catch(() => null);
