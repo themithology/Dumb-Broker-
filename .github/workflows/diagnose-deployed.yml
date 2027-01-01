@@ -1,15 +1,13 @@
 name: Diagnose Deployed
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [arena/32caeabc-dumb-broker]
 
 jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Hit deployed /p/ endpoint
         run: |
           echo "=== /p/dfeUzm6KF4g ==="
