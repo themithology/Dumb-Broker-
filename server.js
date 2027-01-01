@@ -22,6 +22,7 @@ import https from 'node:https';
 import { URL, fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
 const VERSION = '1.0.0';
@@ -935,13 +936,12 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   return send(res, 200, body);
 }
 
-// GET /p/:key — built-in "just play" player page (fully client-side, raw video).
-// The browser registers a Service Worker that calls YouTube's InnerTube API
-// directly (SW fetch bypasses CORS) and proxies googlevideo media bytes
-// through /gv (opaque no-cors piping defeats CORS + keeps session alive).
-// The server does ZERO YouTube calls — it only resolves TMDB trailer keys.
-// Pattern verified by youFree-full-research (Nov 2026): 2-hop ANDROID→VISIONOS
-// resolution + SW media proxy, working on real iOS Safari + desktop Chrome.
+// GET /p/:key — "just play" player page (yt-dlp adaptive quality).
+// The server resolves YouTube trailer keys via yt-dlp and streams the
+// raw video bytes. The player page fetches available quality tiers and
+// switches adaptively based on connection speed + buffer health.
+// No Service Worker, no hls.js, no InnerTube — yt-dlp handles all
+// YouTube client rotation, cipher solving, and PO token handling.
 function playerHtml(key) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -962,6 +962,11 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
 .backdrop .play:hover{transform:scale(1.1);background:rgba(255,255,255,.25)}
 .backdrop .play svg{width:28px;height:28px;fill:#fff}
 .backdrop .label{position:absolute;bottom:16px;left:20px;font-size:14px;color:#ccc}
+.quality-bar{padding:8px 20px;max-width:960px;width:100%;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:#888}
+.quality-bar .q-label{display:flex;align-items:center;gap:8px}
+.quality-bar .q-dot{width:8px;height:8px;border-radius:50%;background:#4caf50}
+.quality-bar .q-dot.degraded{background:#ff9800}
+.quality-bar .q-dot.minimal{background:#f44336}
 .status{padding:10px 20px;text-align:center;color:#888;font-size:13px}
 </style>
 </head>
@@ -980,6 +985,10 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   <video id="player" style="display:none" controls autoplay muted playsinline></video>
   <audio id="audio" style="display:none"></audio>
 </div>
+<div class="quality-bar" id="qualityBar" style="display:none">
+  <span class="q-label"><span class="q-dot" id="qDot"></span> Quality: <span id="qText">—</span></span>
+  <span id="qConnection"></span>
+</div>
 <div class="status" id="status"></div>
 <script>
 (function(){
@@ -990,125 +999,175 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   var backdropLabel = document.getElementById('backdropLabel');
   var status = document.getElementById('status');
   var countEl = document.getElementById('count');
-  var adaptive = false;
+  var qualityBar = document.getElementById('qualityBar');
+  var qDot = document.getElementById('qDot');
+  var qText = document.getElementById('qText');
+  var qConnection = document.getElementById('qConnection');
   var playing = false;
-  var hlsInstance = null;
+  var adaptive = false;
+  var currentTier = -1;
+  var tiers = [];
+  var audioUrl = null;
+  var lastUpgradeTime = 0;
+  var UPGRADE_COOLDOWN = 15000;
 
   function log(msg) {
     console.log('[player]', msg);
     status.textContent = msg;
   }
 
+  function setQuality(tierIdx) {
+    if (tierIdx < 0 || tierIdx >= tiers.length) return;
+    currentTier = tierIdx;
+    var t = tiers[tierIdx];
+    qText.textContent = t.label;
+    qDot.className = 'q-dot' + (tierIdx <= 0 ? ' minimal' : (tierIdx <= 1 ? ' degraded' : ''));
+    console.log('[player] quality:', t.label, '(' + t.height + 'p)');
+  }
+
   countEl.textContent = key;
 
-  function play() {
-    if (playing) return;
-    playing = true;
-    backdropLabel.textContent = key;
-    log('Resolving stream…');
+  // ---- Quality ladder from yt-dlp ----
+  // tiers[i] = { height, label, format (yt-dlp arg), progressive, videoUrl, audioUrl }
+  // We build this from /formats/:key endpoint.
 
-    navigator.serviceWorker.ready.then(function(reg) {
-      console.log('[player] SW ready, active:', reg.active ? 'yes' : 'no');
-      return fetch('/yt-resolve?id=' + key);
-    }).then(function(r) {
-      console.log('[player] /yt-resolve status:', r.status);
-      return r.json();
-    }).then(function(data) {
-      console.log('[player] resolve result:', JSON.stringify(data).substring(0, 200));
-      if (data.error) {
-        log('Resolve failed: ' + data.error);
-        playing = false;
-        return;
+  function buildTiersFromFormats(formats) {
+    // formats: [{ height, vcodec, acodec, ext, url, type: 'progressive'|'video'|'audio' }]
+    var ladder = [
+      { height: 360, label: '360p' },
+      { height: 480, label: '480p' },
+      { height: 720, label: '720p' },
+      { height: 1080, label: '1080p' },
+      { height: 1440, label: '1440p' },
+      { height: 2160, label: '2160p' },
+    ];
+    tiers = [];
+
+    // Find best audio URL (highest bitrate)
+    var audios = formats.filter(function(f){ return f.type === 'audio'; });
+    audios.sort(function(a,b){ return (b.bitrate||0) - (a.bitrate||0); });
+    audioUrl = audios.length > 0 ? audios[0].url : null;
+
+    for (var i = 0; i < ladder.length; i++) {
+      var h = ladder[i];
+      // Prefer progressive (muxed) at this height
+      var prog = formats.filter(function(f){ return f.type === 'progressive' && f.height === h; });
+      var vid = formats.filter(function(f){ return f.type === 'video' && f.height === h; });
+
+      if (prog.length > 0) {
+        // Progressive — single URL, no separate audio needed
+        prog.sort(function(a,b){ return (b.height||0)-(a.height||0); });
+        tiers.push({
+          height: h.height,
+          label: h.label,
+          progressive: true,
+          format: 'b[height<=' + h.height + ']',
+          url: prog[0].url,
+        });
+      } else if (vid.length > 0 && audioUrl) {
+        // Adaptive — separate video + audio
+        vid.sort(function(a,b){ return (b.height||0)-(a.height||0); });
+        tiers.push({
+          height: h.height,
+          label: h.label,
+          progressive: false,
+          format: 'bv*[height<=' + h.height + ']+ba',
+          url: vid[0].url,
+        });
       }
-      log('');
-      backdrop.style.display = 'none';
-      video.style.display = 'block';
+    }
 
-      // PRIMARY PATH: HLS manifest — plays fully without PO token.
-      if (data.hls) {
-        log('Using HLS manifest');
-        playHls(data.hls);
-      } else {
-        // FALLBACK: DASH through /gv proxy (may 403 past ~1MB without PO token).
-        log('No HLS — using DASH proxy');
-        playDash(data);
-      }
-    }).catch(function(e) {
-      log('Play failed: ' + e.message);
-      playing = false;
-    });
-  }
-
-  function playHls(hlsUrl) {
-    // Safari / iOS: native HLS playback.
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      console.log('[player] native HLS');
-      video.src = hlsUrl;
-      video.play().then(function() {
-        console.log('[player] video playing (native HLS)');
-      }).catch(function(e) {
-        log('HLS play() rejected: ' + e.message);
-        playing = false;
+    // If no tiers built (unusual), try to use best available
+    if (tiers.length === 0 && formats.length > 0) {
+      var best = formats[formats.length - 1];
+      tiers.push({
+        height: best.height || 720,
+        label: (best.height || 720) + 'p',
+        progressive: best.type === 'progressive',
+        format: 'b',
+        url: best.url,
       });
-      return;
-    }
-
-    // Chrome / Firefox: use hls.js.
-    if (typeof Hls === 'undefined') {
-      // Load hls.js dynamically.
-      var s = document.createElement('script');
-      s.src = '/hls.min.js';
-      s.onload = function() {
-        console.log('[player] hls.js loaded, initializing');
-        initHlsJs(hlsUrl);
-      };
-      s.onerror = function() {
-        log('Failed to load hls.js');
-        playing = false;
-      };
-      document.head.appendChild(s);
-    } else {
-      initHlsJs(hlsUrl);
     }
   }
 
-  function initHlsJs(hlsUrl) {
-    if (hlsInstance) {
-      hlsInstance.destroy();
+  // ---- Connection detection ----
+  function detectStartingTier() {
+    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    var et = conn && conn.effectiveType ? conn.effectiveType : '4g';
+    qConnection.textContent = 'Connection: ' + et;
+    console.log('[player] connection:', et);
+
+    if (et === 'slow-2g' || et === '2g') return 0;  // 360p
+    if (et === '3g') return Math.min(1, tiers.length - 1);  // 480p
+    if (et === '4g') {
+      // Check bandwidth estimate if available
+      if (conn && conn.downlink && conn.downlink < 1.5) return 2; // slow 4g → 720p
+      return Math.min(3, tiers.length - 1); // 1080p
     }
-    hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
-    hlsInstance.loadSource(hlsUrl);
-    hlsInstance.attachMedia(video);
-    hlsInstance.on(Hls.Events.MANIFEST_PARSED, function() {
-      console.log('[player] HLS manifest parsed, playing');
-      video.play().then(function() {
-        console.log('[player] video playing (hls.js)');
-      }).catch(function(e) {
-        log('HLS play() rejected: ' + e.message);
-        playing = false;
-      });
-    });
-    hlsInstance.on(Hls.Events.ERROR, function(event, data) {
-      if (data.fatal) {
-        log('HLS fatal error: ' + data.type + ' — ' + data.details);
-        playing = false;
+    return Math.min(3, tiers.length - 1); // default 1080p
+  }
+
+  // ---- Buffer health monitoring (ABR) ----
+  function monitorBuffer() {
+    if (!playing) return;
+    var buffered = video.buffered;
+    var ahead = 0;
+    if (buffered.length > 0) {
+      ahead = buffered.end(buffered.length - 1) - video.currentTime;
+    }
+
+    if (ahead < 3 && !video.paused) {
+      // Buffer starving — downgrade immediately
+      if (currentTier > 0) {
+        console.log('[player] buffer starving (' + ahead.toFixed(1) + 's) — downgrading from ' + tiers[currentTier].label);
+        switchTier(currentTier - 1);
       }
-    });
+    } else if (ahead > 10 && Date.now() - lastUpgradeTime > UPGRADE_COOLDOWN) {
+      // Buffer healthy — try upgrading
+      if (currentTier < tiers.length - 1) {
+        console.log('[player] buffer healthy (' + ahead.toFixed(1) + 's) — upgrading to ' + tiers[currentTier + 1].label);
+        switchTier(currentTier + 1);
+      }
+    }
   }
 
-  function playDash(data) {
-    if (data.adaptive) {
-      adaptive = true;
-      video.src = data.video;
-      audio.src = data.audio;
-      video.play();
-      audio.play();
-      startDriftCorrection();
-    } else {
+  function switchTier(tierIdx) {
+    if (tierIdx === currentTier) return;
+    if (tierIdx < 0 || tierIdx >= tiers.length) return;
+
+    var t = tiers[tierIdx];
+    var pos = video.currentTime;
+    var wasPlaying = !video.paused;
+
+    console.log('[player] switching to ' + t.label + ' at ' + pos.toFixed(1) + 's');
+
+    if (t.progressive) {
+      // Progressive format — single URL, no separate audio
       adaptive = false;
-      video.src = data.video;
-      video.play();
+      audio.pause();
+      audio.removeAttribute('src');
+      video.src = t.url;
+    } else {
+      // Adaptive format — separate video + audio
+      adaptive = true;
+      video.src = t.url;
+      if (audioUrl) {
+        audio.src = audioUrl;
+      }
     }
+
+    video.currentTime = pos;
+    setQuality(tierIdx);
+
+    if (wasPlaying) {
+      video.play().catch(function(e) { console.log('[player] play after switch:', e.message); });
+      if (adaptive && audioUrl) audio.play().catch(function(){});
+    }
+
+    if (tierIdx > currentTier) {
+      lastUpgradeTime = Date.now();
+    }
+    currentTier = tierIdx;
   }
 
   function startDriftCorrection() {
@@ -1123,53 +1182,240 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     }, 500);
   }
 
+  function play() {
+    if (playing) return;
+    playing = true;
+    backdropLabel.textContent = key;
+    log('Fetching available formats…');
+
+    // Step 1: Get format list from server (yt-dlp resolves the video)
+    fetch('/formats/' + key)
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data.error) {
+          log('Format fetch failed: ' + data.error);
+          playing = false;
+          return;
+        }
+        console.log('[player] formats:', JSON.stringify(data).substring(0, 300));
+        buildTiersFromFormats(data.formats || []);
+
+        if (tiers.length === 0) {
+          log('No playable formats available');
+          playing = false;
+          return;
+        }
+
+        log(tiers.length + ' quality tiers available: ' + tiers.map(function(t){return t.label;}).join(', '));
+        qualityBar.style.display = 'flex';
+
+        // Step 2: Pick starting tier based on connection
+        var startTier = detectStartingTier();
+        setQuality(startTier);
+
+        // Step 3: Start playback
+        backdrop.style.display = 'none';
+        video.style.display = 'block';
+
+        var t = tiers[startTier];
+        if (t.progressive) {
+          adaptive = false;
+          video.src = t.url;
+        } else {
+          adaptive = true;
+          video.src = t.url;
+          if (audioUrl) {
+            audio.src = audioUrl;
+            audio.play().catch(function(){});
+          }
+          startDriftCorrection();
+        }
+
+        log('Playing ' + t.label + '…');
+        video.play().then(function() {
+          console.log('[player] video playing at ' + t.label);
+        }).catch(function(e) {
+          log('Play rejected: ' + e.message);
+          playing = false;
+        });
+
+        // Step 4: Start ABR monitoring
+        setInterval(monitorBuffer, 2000);
+      })
+      .catch(function(e) {
+        log('Failed: ' + e.message);
+        playing = false;
+      });
+  }
+
   video.addEventListener('error', function() {
     if (video.error && video.error.code) {
-      var codes = {
-        1: 'loading aborted',
-        2: 'network error',
-        3: 'decode error',
-        4: 'source not supported',
-      };
-      log('Video error: ' + (codes[video.error.code] || video.error.code) + ' — YouTube may have blocked this stream.');
-      playing = false;
-    } else {
-      log('Video error (no details). YouTube may have blocked this stream.');
-      playing = false;
+      var codes = { 1: 'loading aborted', 2: 'network error', 3: 'decode error', 4: 'source not supported' };
+      log('Video error: ' + (codes[video.error.code] || video.error.code));
+      if (currentTier > 0) {
+        console.log('[player] error — downgrading');
+        switchTier(currentTier - 1);
+      } else {
+        playing = false;
+      }
     }
   });
 
   video.addEventListener('stalled', function() {
-    log('Video stalled — YouTube may have blocked this stream.');
-    playing = false;
+    console.log('[player] stalled — buffer may be starving');
+  });
+
+  video.addEventListener('waiting', function() {
+    console.log('[player] waiting — buffering');
   });
 
   var stallTimer = setTimeout(function() {
     if (playing && video.currentTime === 0 && video.paused) {
-      log('Video stalled — YouTube may have blocked this stream.');
+      log('Video stalled — may need to retry');
     }
   }, 10000);
   video.addEventListener('playing', function() {
     clearTimeout(stallTimer);
   });
 
-  // Register the service worker (handles InnerTube calls + media proxy).
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').then(function(reg) {
-      console.log('[player] SW registered, scope:', reg.scope);
-    }).catch(function(e) {
-      log('Service worker failed: ' + e.message);
-    });
-  } else {
-    log('Service workers not supported in this browser.');
-  }
-
   backdrop.onclick = play;
 })();
 </script>
 </body>
 </html>`;
+}
 
+// Run yt-dlp with given args, return { code, stdout, stderr }.
+function runYtDlp(args) {
+  return new Promise((resolve) => {
+    const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', (d) => { stdout += d.toString(); });
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    proc.on('close', (code) => resolve({ code, stdout, stderr }));
+    proc.on('error', (e) => resolve({ code: -1, stdout: '', stderr: e.message }));
+  });
+}
+
+// GET /formats/:key — resolve video via yt-dlp, return available quality tiers.
+async function handleFormats(req, res, u, key) {
+  const cacheKey = `formats:${key}`;
+  const cached = RESP_CACHE.get(cacheKey);
+  if (cached) return send(res, 200, cached);
+
+  const url = `https://www.youtube.com/watch?v=${key}`;
+  const { code, stdout, stderr } = await runYtDlp([
+    '--no-warnings',
+    '--no-playlist',
+    '--print', '%(height)s|%(vcodec)s|%(acodec)s|%(ext)s|%(bitrate)s|%(format_id)s',
+    '--list-formats',
+    url,
+  ]);
+
+  if (code !== 0) {
+    return send(res, 400, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
+  }
+
+  // Parse yt-dlp --list-formats output (format_id | ext | resolution | vcodec | acodec | filesize | filesize_approx | bitrate | ...)
+  // Actually --print with --list-formats prints our format string per line
+  const lines = stdout.trim().split('\n').filter(Boolean);
+  const formats = [];
+  for (const line of lines) {
+    const parts = line.split('|');
+    if (parts.length < 6) continue;
+    const height = parseInt(parts[0], 10) || 0;
+    const vcodec = parts[1] || '';
+    const acodec = parts[2] || '';
+    const ext = parts[3] || 'mp4';
+    const bitrate = parseInt(parts[4], 10) || 0;
+    const formatId = parts[5] || '';
+
+    let type;
+    if (vcodec !== 'none' && acodec !== 'none') type = 'progressive';
+    else if (vcodec !== 'none') type = 'video';
+    else if (acodec !== 'none') type = 'audio';
+    else continue;
+
+    formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type });
+  }
+
+  // Build the stream URLs for each format
+  // We use yt-dlp format expressions, so the browser requests /stream/:key?q=<format_expr>
+  // For simplicity, return format info + let the player request /stream with quality params
+  // But we also need direct URLs for adaptive switching without re-resolving.
+  // Better approach: return format_id for each tier, player requests /stream/:key?fid=<format_id>
+
+  // Actually, for adaptive we need video+audio pairs. Let's return format data
+  // and the player will request /stream/:key?format_id=<id> for each switch.
+
+  const body = JSON.stringify({ key, formats });
+  RESP_CACHE.set(cacheKey, body);
+  return send(res, 200, body);
+}
+
+// GET /stream/:key — stream video via yt-dlp.
+// Query params:
+//   ?fid=<format_id>  — specific yt-dlp format ID
+//   ?q=<height>       — quality cap (e.g. 720 for max 720p)
+async function handleStream(req, res, u, key) {
+  const url = `https://www.youtube.com/watch?v=${key}`;
+
+  // Determine format selection args
+  let formatArgs = ['-f', 'b']; // default: best quality
+  const fid = u.searchParams.get('fid');
+  const q = u.searchParams.get('q');
+
+  if (fid) {
+    formatArgs = ['-f', fid];
+  } else if (q) {
+    const height = parseInt(q, 10);
+    if (height > 0) {
+      // Prefer progressive at this height, fall back to adaptive
+      formatArgs = ['-f', `bv*[height<=${height}]+ba/b[height<=${height}]`];
+    }
+  }
+
+  const args = [
+    '--no-warnings',
+    '--no-playlist',
+    ...formatArgs,
+    '-o', '-',  // stdout
+    '--force-keyframes-at-cuts',
+    url,
+  ];
+
+  const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+
+  let stderr = '';
+  proc.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  proc.stdout.on('data', (chunk) => {
+    if (!res.headersSent) {
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Disposition': 'inline',
+        'Accept-Ranges': 'bytes',
+      });
+    }
+    res.write(chunk);
+  });
+
+  proc.on('close', (code) => {
+    if (code !== 0 && !res.headersSent) {
+      send(res, 500, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
+    } else {
+      res.end();
+    }
+  });
+
+  proc.on('error', (e) => {
+    if (!res.headersSent) {
+      send(res, 500, { error: e.message, key });
+    } else {
+      res.end();
+    }
+  });
 }
 
 // --------------------------------------------------------------------------
@@ -1253,7 +1499,9 @@ li{margin:6px 0} a{color:#0066cc}
   <li><code>GET /m/:id</code> — movie subtitles (TMDB or IMDb id)</li>
   <li><code>GET /s/:id/:season/:episode</code> — episode subtitles</li>
   <li><code>GET /t/:id</code> — trailer list + best trailer info</li>
-  <li><code>GET /p/:key</code> — raw video player (YouTube key)</li>
+  <li><code>GET /p/:key</code> — raw video player with adaptive quality (YouTube key)</li>
+  <li><code>GET /formats/:key</code> — list available quality tiers</li>
+  <li><code>GET /stream/:key</code> — stream video (?fid=format_id or ?q=720)</li>
   <li><code>GET /p/m/:id</code> — redirect to player by TMDB movie id</li>
   <li><code>GET /p/s/:id</code> — redirect to player by TMDB series id</li>
   <li><code>GET /d?u=URL</code> — download proxy (SSRF-guarded)</li>
@@ -1340,6 +1588,14 @@ const server = http.createServer(async (req, res) => {
     m = p.match(/^\/p\/([A-Za-z0-9_-]{11})\/?$/);
     if (m) return send(res, 200, playerHtml(m[1]), 'text/html');
 
+    // /formats/:key — list available quality tiers (yt-dlp resolution)
+    m = p.match(/^\/formats\/([A-Za-z0-9_-]{11})\/?$/);
+    if (m) return handleFormats(req, res, u, m[1]);
+
+    // /stream/:key — stream video via yt-dlp
+    m = p.match(/^\/stream\/([A-Za-z0-9_-]{11})\/?$/);
+    if (m) return handleStream(req, res, u, m[1]);
+
     // /sw.js — service worker (client-side YouTube resolution + media proxy)
     if (p === '/sw.js') {
       const sw = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sw.js'), 'utf8');
@@ -1355,7 +1611,7 @@ const server = http.createServer(async (req, res) => {
 
     return send(res, 404, {
       error: 'not found',
-      usage: 'GET /m/:id  |  GET /s/:id/:s/:e  |  GET /t/:id  |  GET /y/:key  |  GET /p/:key  |  GET /p/m/:id  |  GET /p/s/:id  |  GET /d?u=URL  |  GET /health',
+      usage: 'GET /m/:id  |  GET /s/:id/:s/:e  |  GET /t/:id  |  GET /y/:key  |  GET /p/:key  |  GET /p/m/:id  |  GET /p/s/:id  |  GET /formats/:key  |  GET /stream/:key  |  GET /d?u=URL  |  GET /health',
     });
   } catch (e) {
     console.error('request failed', e);

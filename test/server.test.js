@@ -221,12 +221,12 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   assert.equal(r.status, 200);
   const html = await r.text();
   assert.match(html, /<video id="player"/, 'has raw video element');
-  assert.match(html, /serviceWorker\.register/, 'registers service worker');
-  assert.match(html, /\/yt-resolve/, 'resolves streams via SW endpoint');
+  assert.match(html, /\/formats\//, 'fetches quality tiers from /formats/');
+  assert.match(html, /buildTiersFromFormats/, 'builds adaptive quality ladder');
+  assert.match(html, /detectStartingTier/, 'detects connection for starting quality');
+  assert.match(html, /monitorBuffer/, 'has ABR buffer monitoring');
+  assert.match(html, /switchTier/, 'supports adaptive quality switching');
   assert.match(html, /backdrop/, 'has click-to-play backdrop');
-  assert.match(html, /playHls/, 'prefers HLS manifest playback');
-  assert.match(html, /\/hls\.min\.js/, 'loads hls.js for Chrome/Firefox');
-  assert.match(html, /canPlayType.*mpegurl/, 'checks native HLS support (Safari)');
 });
 
 test('GET /hls.min.js serves the hls.js library', async (t) => {
