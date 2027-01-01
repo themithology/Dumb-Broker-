@@ -90,7 +90,7 @@ const ANDROID_CONTEXT = {
 };
 
 const INNERTUBE_BASE = process.env.INNERTUBE_BASE_URL || 'https://www.youtube.com/youtubei/v1/player';
-const VISITOR_ID_BASE = process.env.VISITOR_ID_BASE_URL || 'https://youtubei.googleapis.com/youtubei/v1/visitor_id';
+const WATCH_PAGE_URL = process.env.WATCH_PAGE_URL || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
 const LANG_ALIASES = {
@@ -391,38 +391,61 @@ async function handleProxy(req, res, u) {
 // YouTube stream URLs are IP-bound and expire in ~6h. The browser can't fetch
 // them directly, so every segment URL is rewritten through /y?u= which proxies
 // from this server's IP. The DASH MPD manifest (/y/:key) is built here.
+//
+// The VISIONOS client recipe (from yt-dlp master _base.py, Dec 2026):
+//   1. Seed consent cookies: SOCS=CAI, PREF=hl=en&tz=UTC
+//   2. Warm-up GET /watch?v=ID — scrape visitorData + signatureTimestamp
+//   3. POST /youtubei/v1/player (no API key) with VISIONOS context + headers
+//   4. Response has plain adaptive format URLs (no cipher, no PO token)
 
-// Visitor data cache — VISIONOS requires a valid visitorData to avoid
-// LOGIN_REQUIRED. Fetched from the visitor_id endpoint, refreshed every 6h.
-const VISITOR_CACHE = makeCache(CONFIG.VISITOR_DATA_TTL * 1000);
+// Consent cookies required to avoid LOGIN_REQUIRED on the player endpoint.
+const VISIONOS_CONSENT_COOKIE = 'SOCS=CAI; PREF=hl=en&tz=UTC';
 
-async function fetchVisitorData() {
-  const cached = VISITOR_CACHE.get('visitor');
+// Cache for the watch-page-scraped context (visitorData + signatureTimestamp).
+// visitorData is session-wide; signatureTimestamp is a global constant that
+// changes rarely. Cached for 6h like yt-dlp's session cache.
+const WATCH_CTX_CACHE = makeCache(CONFIG.VISITOR_DATA_TTL * 1000);
+
+// Scrape visitorData + signatureTimestamp from the YouTube watch page.
+// Matches yt-dlp's _extract_visitor_data / _extract_signature_timestamp.
+async function fetchWatchContext() {
+  const cached = WATCH_CTX_CACHE.get('watch');
   if (cached) return cached;
+
   try {
-    const body = JSON.stringify({
-      context: { client: { clientName: 'VISIONOS', clientVersion: CONFIG.VISIONOS_CLIENT_VERSION } },
-    });
-    const res = await fetch(`${VISITOR_ID_BASE}?prettyPrint=false`, {
-      method: 'POST',
+    // Use the configured watch page to bootstrap the session.
+    const watchUrl = WATCH_PAGE_URL;
+    const res = await fetch(watchUrl, {
       headers: {
-        'Content-Type': 'application/json',
         'User-Agent': CONFIG.VISIONOS_USER_AGENT,
-        'X-YouTube-Client-Name': '101',
-        'X-YouTube-Client-Version': CONFIG.VISIONOS_CLIENT_VERSION,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Cookie': VISIONOS_CONSENT_COOKIE,
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
       },
-      body,
       signal: AbortSignal.timeout(10000),
+      redirect: 'follow',
     });
-    if (!res.ok) throw new Error(`visitor_id HTTP ${res.status}`);
-    const data = await res.json();
-    const vd = data?.responseContext?.visitorData || data?.visitorData;
-    if (!vd) throw new Error('no visitorData in response');
-    VISITOR_CACHE.set('visitor', vd);
-    return vd;
+    if (!res.ok) throw new Error(`watch page HTTP ${res.status}`);
+    const html = await res.text();
+
+    // Extract visitorData from ytInitialPlayerResponse or ytcfg.
+    const vdMatch = html.match(/"visitorData":"([^"]+)"/);
+    const stMatch = html.match(/"signatureTimestamp":(\d+)/);
+
+    if (!vdMatch) throw new Error('no visitorData found in watch page');
+    const visitorData = vdMatch[1];
+    const signatureTimestamp = stMatch ? Number(stMatch[1]) : null;
+
+    const ctx = { visitorData, signatureTimestamp };
+    WATCH_CTX_CACHE.set('watch', ctx);
+    return ctx;
   } catch (e) {
-    console.warn('[visitor] fetch failed:', e.message);
-    return null;
+    console.warn('[watch-ctx] fetch failed:', e.message);
+    return { visitorData: null, signatureTimestamp: null };
   }
 }
 
@@ -430,29 +453,49 @@ async function fetchVisitorData() {
 // ANDROID (fallback for kids videos). Returns the player response JSON.
 async function innertubePlayer(videoId, useAndroid = false) {
   const context = useAndroid ? ANDROID_CONTEXT : VISIONOS_CONTEXT;
-  const clientName = useAndroid ? 'ANDROID' : 'VISIONOS';
   const clientVersion = useAndroid ? ANDROID_CONTEXT.client.clientVersion : CONFIG.VISIONOS_CLIENT_VERSION;
   const ua = useAndroid
     ? `com.google.android.youtube/${clientVersion} (Linux; U; Android 11) gzip`
     : CONFIG.VISIONOS_USER_AGENT;
   const clientId = useAndroid ? '3' : '101';
 
-  const visitorData = useAndroid ? null : await fetchVisitorData();
+  // VISIONOS needs visitorData + signatureTimestamp from the watch page.
+  let visitorData = null;
+  let signatureTimestamp = null;
+  if (!useAndroid) {
+    const watchCtx = await fetchWatchContext();
+    visitorData = watchCtx.visitorData;
+    signatureTimestamp = watchCtx.signatureTimestamp;
+  }
 
   const payload = { videoId, context };
   if (visitorData) {
     payload.context.client.visitorData = visitorData;
   }
+  if (signatureTimestamp && !useAndroid) {
+    payload.playbackContext = {
+      contentPlaybackContext: { signatureTimestamp },
+    };
+  }
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'User-Agent': ua,
+    'X-YouTube-Client-Name': clientId,
+    'X-YouTube-Client-Version': clientVersion,
+    'Accept': '*/*',
+    'Origin': 'https://www.youtube.com',
+    'Referer': 'https://www.youtube.com/',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Dest': 'empty',
+  };
+  if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
+  if (!useAndroid) headers['Cookie'] = VISIONOS_CONSENT_COOKIE;
 
   const res = await fetch(`${INNERTUBE_BASE}?prettyPrint=false`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': ua,
-      'X-YouTube-Client-Name': clientId,
-      'X-YouTube-Client-Version': clientVersion,
-      ...(visitorData ? { 'X-Goog-Visitor-Id': visitorData } : {}),
-    },
+    headers,
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(CONFIG.INNERTUBE_TIMEOUT),
   });

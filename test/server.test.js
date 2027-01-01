@@ -84,13 +84,15 @@ function startMockTmdb() {
   });
 }
 
-// Fake InnerTube /player endpoint: returns streamingData with video+audio URLs
-// pointing at a mock googlevideo host. Also serves /visitor_id.
+// Fake InnerTube endpoints: serves a watch page (HTML with visitorData +
+// signatureTimestamp) and a /player JSON response with streamingData pointing
+// at a mock googlevideo host.
 function startMockInnertube(googlevideoPort) {
   const server = http.createServer((req, res) => {
-    if (req.url.includes('/visitor_id')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ responseContext: { visitorData: 'test-visitor-123' } }));
+    // Watch page — returns HTML with visitorData + signatureTimestamp.
+    if (req.url.startsWith('/watch')) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end(`<html><script>var ytcfg={};ytcfg.set({"visitorData":"test-visitor-123"});var ytInitialPlayerResponse={};ytInitialPlayerResponse.signatureTimestamp=20704;</script></html>`);
     }
     if (req.url.includes('/player')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -229,7 +231,7 @@ test('GET /t/:id returns trailer list with stream + player URLs', async (t) => {
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: 'http://127.0.0.1:1',
     INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
-    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
+    WATCH_PAGE_URL: `http://127.0.0.1:${it.port}/watch?v=dQw4w9WgXcQ`,
   };
   const srv = await startServer(env);
   t.after(() => { srv.proc.kill(); tmdb.server.close(); seg.server.close(); it.server.close(); });
@@ -258,7 +260,7 @@ test('GET /t/m/:id forces movie namespace only', async (t) => {
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: 'http://127.0.0.1:1',
     INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
-    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
+    WATCH_PAGE_URL: `http://127.0.0.1:${it.port}/watch?v=dQw4w9WgXcQ`,
   };
   const srv = await startServer(env);
   t.after(() => { srv.proc.kill(); tmdb.server.close(); seg.server.close(); it.server.close(); });
@@ -296,7 +298,7 @@ test('GET /y/:key returns a DASH MPD manifest with proxied URLs', async (t) => {
     TMDB_API_KEY: 'test',
     UPSTREAM_BASE: 'http://127.0.0.1:1',
     INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
-    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
+    WATCH_PAGE_URL: `http://127.0.0.1:${it.port}/watch?v=dQw4w9WgXcQ`,
   };
   const srv = await startServer(env);
   t.after(() => { srv.proc.kill(); seg.server.close(); it.server.close(); });
