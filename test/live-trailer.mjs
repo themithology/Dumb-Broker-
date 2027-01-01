@@ -107,11 +107,11 @@ async function main() {
     // 3. /formats/:key — yt-dlp format list endpoint.
     say('\n[3] GET /formats/:key — yt-dlp format resolution');
     r = await fetch(`http://127.0.0.1:${srv.port}/formats/${key}`, { signal: AbortSignal.timeout(30000) });
-    const fmtBody = r.ok ? await r.json().catch(() => null) : null;
+    const fmtBody = await r.json().catch(() => null);
     say(`  HTTP ${r.status}`);
-    say(`  body: ${JSON.stringify(fmtBody).slice(0, 300)}`);
+    say(`  body: ${JSON.stringify(fmtBody).slice(0, 500)}`);
     record('formats endpoint returns data', r.ok && fmtBody?.formats?.length > 0,
-      fmtBody ? `${fmtBody.formats.length} formats` : `HTTP ${r.status}`);
+      fmtBody ? `${fmtBody.formats?.length || 0} formats` : `HTTP ${r.status} — ${JSON.stringify(fmtBody)}`);
     if (fmtBody?.formats?.length) {
       const heights = fmtBody.formats.map(f => f.height).filter(h => h > 0);
       record('formats include resolution data', heights.length > 0, `heights: ${[...new Set(heights)].join(', ')}`);
@@ -124,9 +124,11 @@ async function main() {
       headers: { 'Range': 'bytes=0-1023' },
     });
     const streamBuf = r.ok ? Buffer.from(await r.arrayBuffer()) : Buffer.alloc(0);
+    const streamErr = !r.ok ? await r.text().catch(() => '') : '';
     say(`  HTTP ${r.status}, ${streamBuf.length} bytes`);
+    if (streamErr) say(`  error body: ${streamErr.slice(0, 500)}`);
     record('stream endpoint returns video data', r.ok && streamBuf.length > 100,
-      `HTTP ${r.status}, ${streamBuf.length} bytes`);
+      r.ok ? `HTTP ${r.status}, ${streamBuf.length} bytes` : `HTTP ${r.status} — ${streamErr.slice(0, 300)}`);
 
     // 5. Trailer list integrity.
     say('\n[5] Trailer list integrity');
