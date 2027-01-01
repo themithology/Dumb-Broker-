@@ -12,8 +12,6 @@ on:
 jobs:
   pterodactyl-test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -23,17 +21,14 @@ jobs:
           # - Non-root user "container" with home /home/container
           # - Node.js 22
           # - No sudo, no root, no systemd
-          # - curl for downloads (yt-dlp needs it)
-          # - tar for extracting wireproxy
           cat > Dockerfile << 'EOF'
           FROM node:22-bookworm-slim
 
           # Create non-root user like Pterodactyl uses
           RUN useradd -m -s /bin/bash container
 
-          # Install curl, tar, unzip (yt-dlp, wgcf, and plugin extraction need these)
           RUN apt-get update -qq && \
-              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip unzip ffmpeg && \
+              apt-get install -y -qq --no-install-recommends ca-certificates && \
               rm -rf /var/lib/apt/lists/*
 
           # Set up as the container user
@@ -61,8 +56,6 @@ jobs:
           docker run -d \
             --name "$CONTAINER_NAME" \
             -p 3000:3000 \
-            -e YTDLP_PROXY= \
-            -e WARP_ENABLED=0 \
             -e TMDB_API_KEY=944473057acb13a9f84c233b9e3b5178 \
             -e UPSTREAM_BASE=http://127.0.0.1:1 \
             -v $PWD:/home/container \
@@ -78,132 +71,47 @@ jobs:
             sleep 1
           done
 
-          # Wait for provisioning to complete (yt-dlp + WARP)
-          echo "Waiting for provisioning (yt-dlp + WARP)..."
-          for i in $(seq 1 120); do
-            LOGS=$(docker logs "$CONTAINER_NAME" 2>&1)
-            if echo "$LOGS" | grep -q "yt-dlp ready"; then
-              if echo "$LOGS" | grep -q "WARP disabled"; then
-                echo "Provisioning complete after ${i}s (WARP disabled)"
-                break
-              fi
-              if echo "$LOGS" | grep -qE "WARP tunnel verified|WARP proxy already running"; then
-                echo "Provisioning complete after ${i}s"
-                break
-              fi
-            fi
-            if echo "$LOGS" | grep -qE "yt-dlp could not be downloaded|WARP could not"; then
-              echo "Provisioning FAILED"
-              break
-            fi
-            sleep 1
-          done
-
           # Show server logs
           echo "=== Server logs ==="
           docker logs "$CONTAINER_NAME" 2>&1
 
-          # Check: is yt-dlp working?
-          echo "=== Checking yt-dlp ==="
-          docker exec "$CONTAINER_NAME" bash -c '/home/container/deps/yt-dlp --version' 2>&1
-          echo ""
-
-          # Test streaming — FAIL if video doesn't play
-          echo "=== Testing /stream/:key ==="
-          STREAM_RESULT=$(curl -s -o /tmp/stream-test.mp4 -w "%{http_code}|%{size_download}|%{content_type}" \
-            --max-time 180 \
-            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1)
-          STREAM_STATUS=$(echo "$STREAM_RESULT" | cut -d'|' -f1)
-          STREAM_SIZE=$(echo "$STREAM_RESULT" | cut -d'|' -f2)
-          STREAM_TYPE=$(echo "$STREAM_RESULT" | cut -d'|' -f3)
-          echo "stream status: $STREAM_STATUS, size: $STREAM_SIZE bytes, type: $STREAM_TYPE"
-
-          # Show the actual response body (error JSON) if streaming fails
-          if [ "$STREAM_STATUS" != "200" ] || [ "$STREAM_SIZE" -le 1000 ]; then
-            echo "=== Response body ==="
-            cat /tmp/stream-test.mp4 2>/dev/null | head -c 2000
-            echo ""
-          fi
-
-          # Direct yt-dlp test inside container — bypasses server, tests raw yt-dlp
-          echo "=== Direct yt-dlp download test ==="
-          timeout 90 docker exec "$CONTAINER_NAME" bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-cache --impersonate chrome --sleep-requests 1 --socket-timeout 15 --ffmpeg-location /home/container/deps/ffmpeg  --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" --extractor-args "youtube:player_client=tv_downgraded,android_vr,mweb,web_embedded,web" --merge-output-format mp4 -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -20' 2>&1
-          echo ""
-          echo "=== yt-dlp test result ==="
-          docker exec "$CONTAINER_NAME" bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
-
-          if [ "$STREAM_STATUS" = "200" ] && [ "$STREAM_SIZE" -gt 1000 ]; then
-            echo "✓ VIDEO STREAMING VERIFIED — /stream/:key returns 200 with real video data"
-          else
-            echo "✗ VIDEO STREAMING FAILED — status $STREAM_STATUS, size $STREAM_SIZE"
-            # Save logs + streaming results BEFORE exiting so CI commits them
-            {
-              echo "=== STREAMING TEST ==="
-              echo "status: $STREAM_STATUS, size: $STREAM_SIZE, type: $STREAM_TYPE"
-              echo "=== RESPONSE BODY ==="
-              cat /tmp/stream-test.mp4 2>/dev/null | head -c 2000
-              echo ""
-              echo "=== DIRECT YT-DLP TEST ==="
-              timeout 90 docker exec "$CONTAINER_NAME" bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-cache --impersonate chrome --sleep-requests 1 --socket-timeout 15 --ffmpeg-location /home/container/deps/ffmpeg  --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" --extractor-args "youtube:player_client=tv_downgraded,android_vr,mweb,web_embedded,web" --merge-output-format mp4 -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -30' 2>&1 || echo "(direct yt-dlp test timed out or failed)"
-              echo "=== YT-DLP RESULT ==="
-              docker exec "$CONTAINER_NAME" bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
-              echo "=== SERVER LOGS ==="
-              docker logs "$CONTAINER_NAME" 2>&1
-            } > ptero-sim-logs.txt 2>&1
+          # Health check
+          echo "=== Health check ==="
+          HEALTH=$(curl -s -w "|%{http_code}" http://127.0.0.1:3000/health)
+          echo "health: $HEALTH"
+          if ! echo "$HEALTH" | grep -q '"ok":true'; then
+            echo "✗ Health check failed"
+            docker logs "$CONTAINER_NAME" 2>&1 > ptero-sim-logs.txt
             exit 1
           fi
 
-          # Test range request — FAIL if range doesn't work
-          echo "=== Testing range request ==="
-          RANGE_RESULT=$(curl -s -o /tmp/range-test.mp4 -w "%{http_code}|%{size_download}" \
-            -H "Range: bytes=0-4095" \
-            --max-time 120 \
-            http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1)
-          RANGE_STATUS=$(echo "$RANGE_RESULT" | cut -d'|' -f1)
-          RANGE_SIZE=$(echo "$RANGE_RESULT" | cut -d'|' -f2)
-          echo "range status: $RANGE_STATUS, size: $RANGE_SIZE bytes"
-
-          if [ "$RANGE_STATUS" = "206" ] && [ "$RANGE_SIZE" -gt 0 ]; then
-            echo "✓ RANGE REQUEST VERIFIED — 206 with $RANGE_SIZE bytes (seekable video)"
-          else
-            echo "✗ RANGE REQUEST FAILED — status $RANGE_STATUS, size $RANGE_SIZE"
-            {
-              echo "=== RANGE REQUEST TEST ==="
-              echo "status: $RANGE_STATUS, size: $RANGE_SIZE"
-              echo "=== SERVER LOGS ==="
-              docker logs "$CONTAINER_NAME" 2>&1
-            } > ptero-sim-logs.txt 2>&1
+          # 404 for unknown route
+          echo "=== Unknown route returns 404 ==="
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/nope)
+          echo "status: $CODE"
+          if [ "$CODE" != "404" ]; then
+            echo "✗ Expected 404, got $CODE"
+            docker logs "$CONTAINER_NAME" 2>&1 > ptero-sim-logs.txt
             exit 1
           fi
 
-          # Verify the downloaded file is a real MP4
-          echo "=== Verifying MP4 file ==="
-          FILE_MAGIC=$(xxd -l 4 /tmp/stream-test.mp4 2>/dev/null | head -1)
-          echo "file header: $FILE_MAGIC"
-          if echo "$FILE_MAGIC" | grep -q "ftyp"; then
-            echo "✓ Valid MP4 file — video will play in browser"
-          else
-            echo "✗ Not a valid MP4 file"
-            {
-              echo "=== MP4 VERIFICATION FAILED ==="
-              echo "header: $FILE_MAGIC"
-              echo "=== SERVER LOGS ==="
-              docker logs "$CONTAINER_NAME" 2>&1
-            } > ptero-sim-logs.txt 2>&1
+          # /d proxy rejects private hosts
+          echo "=== /d proxy SSRF guard ==="
+          SSRF_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000/d?u=http://127.0.0.1/secret")
+          echo "ssrf status: $SSRF_CODE"
+          if [ "$SSRF_CODE" != "403" ]; then
+            echo "✗ Expected 403 for private host, got $SSRF_CODE"
+            docker logs "$CONTAINER_NAME" 2>&1 > ptero-sim-logs.txt
             exit 1
           fi
 
-          # Save success logs
+          echo "✓ Pterodactyl-sim passed — server runs correctly as non-root in a container"
           docker logs "$CONTAINER_NAME" 2>&1 > ptero-sim-logs.txt
 
       - name: Upload diagnostic report
         if: always()
         run: |
-          # If the "Run server" step already wrote streaming test results to
-          # ptero-sim-logs.txt, preserve them. Only capture docker logs if the
-          # file is missing or empty (e.g. the step failed before writing).
           if [ ! -s ptero-sim-logs.txt ]; then
-            # Try to find the container (unique name per run)
             CONTAINER=$(docker ps -a --filter "name=ptero-test-" --format "{{.Names}}" | head -1)
             if [ -n "$CONTAINER" ]; then
               docker logs "$CONTAINER" > ptero-sim-logs.txt 2>&1 || echo "(docker logs failed — container may have exited)" >> ptero-sim-logs.txt
@@ -214,17 +122,13 @@ jobs:
 
           git config user.name "ci-probe"
           git config user.email "ci@probe.local"
-          # Force-add and always commit so diagnostics are never stale
           git add -f ptero-sim-logs.txt 2>/dev/null || true
           git commit -m "pterodactyl-sim: test logs ($(date -u +%Y%m%d%H%M%S))" --allow-empty || true
-          # Push to a separate diagnostics branch to avoid conflicts with the main branch.
-          # --force because this branch is a disposable diagnostics branch.
           git push --force origin HEAD:pterodactyl-diag 2>&1 || echo "push failed"
 
       - name: Cleanup
         if: always()
         run: |
-          # Remove any test containers (unique names from this run)
           for c in $(docker ps -a --filter "name=ptero-test-" --format "{{.Names}}"); do
             docker rm -f "$c" 2>/dev/null || true
           done

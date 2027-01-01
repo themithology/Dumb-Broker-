@@ -1,35 +1,0 @@
-=== Create /dev/net/tun if missing ===
-/dev/net/tun already exists
-=== Start D-Bus system bus ===
-dbus-daemon exit: 0
-=== Start warp-svc daemon ===
-Waiting for warp-svc IPC...
-warp-svc IPC ready after 11s
-=== warp-cli registration new ===
-Success
-exit: 0
-=== warp-cli mode proxy ===
-Success
-exit: 0
-=== warp-cli proxy port 40000 ===
-Success
-exit: 0
-=== warp-cli connect ===
-Success
-exit: 0
-=== warp-cli status ===
-Status update: Connected
-Network: healthy
-exit: 0
-=== curl trace via WARP ===
-  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current
-                                 Dload  Upload  Total   Spent   Left   Speed
-  0      0   0      0   0      0      0      0                              0100    151   0    151   0      0   3424      0                              0100    151   0    151   0      0   3418      0                              0100    151   0    151   0      0   3412      0                              0
-<html>
-<head><title>404 Not Found</title></head>
-<body>
-<center><h1>404 Not Found</h1></center>
-<hr><center>cloudflare</center>
-</body>
-</html>
-exit: 0
