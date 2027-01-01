@@ -45,16 +45,13 @@ jobs:
           # TMDB key for trailer key resolution.
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: node test/live-trailer.mjs
-      - name: Commit test results
+      - name: Upload trailer test results
         if: always()
-        run: |
-          git config user.name "ci-probe"
-          git config user.email "ci@probe.local"
-          git add -f trailer-live-results.txt 2>/dev/null || true
-          git commit -m "trailer-live results ($(date -u +%Y%m%d%H%M%S))" --allow-empty || true
-          git fetch origin arena/32caeabc-dumb-broker 2>/dev/null || true
-          git pull --rebase --no-edit origin arena/32caeabc-dumb-broker 2>/dev/null || true
-          git push origin arena/32caeabc-dumb-broker 2>&1 || echo "push skipped"
+        uses: actions/upload-artifact@v4
+        with:
+          name: trailer-live-results
+          path: trailer-live-results.txt
+          if-no-files-found: warn
 
   # Verify the deployment zip builds with files at the zip root.
   zip:
