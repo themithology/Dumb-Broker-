@@ -1074,7 +1074,7 @@ async function handleFormats(req, res, u, key) {
 
   try {
     await ensureYtDlp();
-    const info = await getInfo(url, ['--no-playlist']);
+    const info = await getInfo(url, ['--no-playlist', '--js-runtimes', process.execPath]);
 
     const formats = [];
     const allFormats = [
@@ -1127,7 +1127,7 @@ async function handleStream(req, res, u, key) {
   try {
     await ensureYtDlp();
     // Resolve the video info with the desired format
-    const info = await getInfo(url, ['-f', formatExpr, '--no-playlist']);
+    const info = await getInfo(url, ['-f', formatExpr, '--no-playlist', '--js-runtimes', process.execPath]);
 
     // Stream the download to stdout (destination "-")
     const proc = downloadFromInfo(info, '-');

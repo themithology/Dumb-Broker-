@@ -87,7 +87,7 @@ async function main() {
     const key = trailerBody.best.key;
     say(`     best trailer key: ${key}`);
     record('player_url present', !!trailerBody.player_url, trailerBody.player_url);
-    record('embed_url present', !!trailerBody.stream_info?.embed_url, trailerBody.stream_info?.embed_url);
+    record('no embed_url (yt-dlp player only)', trailerBody.stream_info?.embed_url === undefined, 'yt-dlp player, no YouTube iframe');
     record('no server-side InnerTube', trailerBody.stream_info?.client === null,
       'server does not call YouTube');
 
