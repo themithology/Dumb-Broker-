@@ -7,12 +7,9 @@ on:
 jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
-    permissions:
-      issues: write
     steps:
-      - name: Hit deployed endpoints and create issue
+      - name: Hit deployed endpoints and print results
         run: |
-          set +e
           {
             echo "=== /p/dfeUzm6KF4g ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
@@ -28,15 +25,13 @@ jobs:
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
               https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
-          } > /tmp/diagnose-results.txt
+          } | tee /tmp/diagnose-results.txt
 
-          echo "--- Results file ---"
-          cat /tmp/diagnose-results.txt
-          echo "--- End results ---"
-
-          gh issue create \
-            --title "[diagnose-deployed] $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --body "$(cat /tmp/diagnose-results.txt)" \
-            2>&1 || echo "GH_ISSUE_CREATE_FAILED:$?"
-
-          exit 0
+      - name: Create issue via REST API
+        run: |
+          BODY=$(cat /tmp/diagnose-results.txt | python3 -c "import sys,json; print(json.dumps({'title':'[diagnose-deployed] Results','body':sys.stdin.read()}))")
+          curl -s -X POST \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" \
+            -d "$BODY" \
+            https://api.github.com/repos/themithology/Dumb-Broker-/issues
