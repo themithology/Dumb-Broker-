@@ -849,7 +849,8 @@ async function handleManifest(req, res, u, key) {
     return send(res, 502, { error: 'no playable video or audio streams found (SABR-only or blocked)', key });
   }
 
-  const origin = `${u.protocol}//${u.host}`;
+  const proto = req.headers['x-forwarded-proto'] || u.protocol;
+  const origin = `${proto}//${u.host}`;
   const mpd = buildDashMpd(video, audio, origin);
   RESP_CACHE.set(cacheKey, mpd);
   return send(res, 200, mpd, 'application/xml');
@@ -900,7 +901,8 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   // server's IP is never involved in video delivery. This bypasses YouTube's
   // datacenter-IP bot gate entirely (confirmed by Vela #81, movie-aggregator
   // PR #6, home-streamer PR #7, Dec 2026).
-  const origin = `${u.protocol}//${u.host}`;
+  const proto = req.headers['x-forwarded-proto'] || u.protocol;
+  const origin = `${proto}//${u.host}`;
   // Pick the best trailer: first official Trailer-type result.
   const best = trailers.find((t) => t.type === 'Trailer') || trailers[0];
 
@@ -1209,7 +1211,10 @@ li{margin:6px 0} a{color:#0066cc}
 const server = http.createServer(async (req, res) => {
   let u;
   try {
-    u = new URL(req.url || '/', 'http://localhost');
+    // Use the actual Host header so constructed URLs (player_url, etc.)
+    // point to the real domain, not "localhost".
+    const host = req.headers.host || `${CONFIG.HOST}:${CONFIG.PORT}`;
+    u = new URL(req.url || '/', `http://${host}`);
   } catch {
     return send(res, 400, { error: 'bad url' });
   }
