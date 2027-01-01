@@ -48,6 +48,21 @@ jobs:
           # TMDB key for trailer key resolution.
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: node test/live-trailer.mjs
+      - name: Create diagnostics Issue from results
+        if: always()
+        run: |
+          if [ -f trailer-live-results.txt ]; then
+            BODY=$(cat trailer-live-results.txt)
+            gh issue create \
+              --title "[trailer-live] Test results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --body "$BODY"
+          else
+            gh issue create \
+              --title "[trailer-live] Test results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --body "No results file was written. The test crashed before completing."
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload trailer test results
         if: always()
         uses: actions/upload-artifact@v4
