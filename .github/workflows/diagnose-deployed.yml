@@ -8,7 +8,7 @@ jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
     steps:
-      - name: Hit deployed endpoints and save results
+      - name: Hit deployed endpoints and write results to repo
         run: |
           {
             echo "=== /p/dfeUzm6KF4g ==="
@@ -25,10 +25,12 @@ jobs:
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
               https://subss.theogpiratebot.to/diagnose 2>&1
-          } > /tmp/diagnose-results.txt
+          } > diagnose-results.txt
 
-      - name: Upload results
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnose-results
-          path: /tmp/diagnose-results.txt
+      - name: Commit and push results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add diagnose-results.txt
+          git commit -m "chore: deployed endpoint diagnosis results [skip ci]" || echo "No changes to commit"
+          git push origin HEAD:arena/32caeabc-dumb-broker
