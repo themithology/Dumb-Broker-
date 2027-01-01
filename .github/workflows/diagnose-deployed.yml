@@ -8,7 +8,7 @@ jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
     steps:
-      - name: Curl endpoints and create gist
+      - name: Curl endpoints and create gist via API
         run: |
           {
             echo "=== /p/dfeUzm6KF4g ==="
@@ -27,4 +27,14 @@ jobs:
               https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
           } > /tmp/diagnose-results.txt
 
-          gh gist create /tmp/diagnose-results.txt --desc "deployed endpoint diagnosis $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          BODY=$(python3 -c "
+import json
+content = open('/tmp/diagnose-results.txt','r').read()
+print(json.dumps({'description':'deployed diagnosis','public':False,'files':{'diagnose-results.txt':{'content':content}}}))
+")
+
+          curl -s -w "\nHTTP_CODE:%{http_code}" -X POST \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" \
+            -d "$BODY" \
+            https://api.github.com/gists
