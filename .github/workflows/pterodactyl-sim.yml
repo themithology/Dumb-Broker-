@@ -118,6 +118,20 @@ jobs:
           STREAM_TYPE=$(echo "$STREAM_RESULT" | cut -d'|' -f3)
           echo "stream status: $STREAM_STATUS, size: $STREAM_SIZE bytes, type: $STREAM_TYPE"
 
+          # Show the actual response body (error JSON) if streaming fails
+          if [ "$STREAM_STATUS" != "200" ] || [ "$STREAM_SIZE" -le 1000 ]; then
+            echo "=== Response body ==="
+            cat /tmp/stream-test.mp4 2>/dev/null | head -c 2000
+            echo ""
+          fi
+
+          # Direct yt-dlp test inside container — bypasses server, tests raw yt-dlp
+          echo "=== Direct yt-dlp download test ==="
+          docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --impersonate chrome --sleep-requests 1 --socket-timeout 20 --download-timeout 30 --proxy socks5://127.0.0.1:40000 -f 18/22/160/best -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -20' 2>&1
+          echo ""
+          echo "=== yt-dlp test result ==="
+          docker exec ptero-test bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
+
           if [ "$STREAM_STATUS" = "200" ] && [ "$STREAM_SIZE" -gt 1000 ]; then
             echo "✓ VIDEO STREAMING VERIFIED — /stream/:key returns 200 with real video data"
           else
