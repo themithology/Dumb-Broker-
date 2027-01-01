@@ -76,8 +76,7 @@ const VISIONOS_CONTEXT = {
   },
 };
 
-// ANDROID fallback context — for "made for kids" videos VISIONOS can't play.
-// Values from yt-dlp master _base.py.
+// ANDROID fallback context — from yt-dlp master _base.py.
 const ANDROID_CONTEXT = {
   client: {
     clientName: 'ANDROID',
@@ -89,15 +88,42 @@ const ANDROID_CONTEXT = {
   },
 };
 
-// IOS fallback context — from yt-dlp master _base.py.
+// IOS fallback context — exact match to yt-dlp master _base.py.
 const IOS_CONTEXT = {
   client: {
     clientName: 'IOS',
-    clientVersion: '20.10.4',
+    clientVersion: '21.26.4',
+    deviceMake: 'Apple',
     deviceModel: 'iPhone16,2',
-    userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    userAgent: 'com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
     osName: 'iPhone',
     osVersion: '18.3.2.22D82',
+  },
+};
+
+// WEB_EMBEDDED_PLAYER — the client that works from flagged datacenter IPs
+// when all others return LOGIN_REQUIRED. From yt-dlp master _base.py.
+const WEB_EMBEDDED_CONTEXT = {
+  client: {
+    clientName: 'WEB_EMBEDDED_PLAYER',
+    clientVersion: '2.20260708.00.00',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)',
+  },
+  thirdParty: {
+    embedUrl: 'https://www.reddit.com/',
+  },
+};
+
+// TV_SAMSUNG — a current yt-dlp default anonymous client. From yt-dlp master.
+const TV_SAMSUNG_CONTEXT = {
+  client: {
+    clientName: 'TVHTML5',
+    clientVersion: '5.20260707',
+    deviceMake: 'Samsung',
+    deviceModel: 'UKS9800',
+    userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1',
+    osName: 'Tizen',
+    osVersion: '2.4.0',
   },
 };
 
@@ -512,11 +538,18 @@ async function getWatchContext() {
 // Call the InnerTube /player endpoint with the given client context.
 // Returns the player response JSON. Matches yt-dlp's request shape.
 async function innertubePlayer(videoId, client = 'visionos') {
-  const ctxMap = { visionos: VISIONOS_CONTEXT, android: ANDROID_CONTEXT, ios: IOS_CONTEXT };
+  const ctxMap = {
+    visionos: VISIONOS_CONTEXT,
+    android: ANDROID_CONTEXT,
+    ios: IOS_CONTEXT,
+    web_embedded: WEB_EMBEDDED_CONTEXT,
+    tv_samsung: TV_SAMSUNG_CONTEXT,
+  };
   const context = ctxMap[client] || VISIONOS_CONTEXT;
   const clientVersion = context.client.clientVersion;
   const ua = context.client.userAgent;
-  const clientId = client === 'visionos' ? '101' : client === 'android' ? '3' : '5';
+  const clientIdMap = { visionos: '101', android: '3', ios: '5', web_embedded: '56', tv_samsung: '7' };
+  const clientId = clientIdMap[client] || '101';
 
   // VISIONOS needs visitorData + signatureTimestamp.
   let visitorData = null;
@@ -643,35 +676,23 @@ async function fetchTrailerKeys(tmdbId, kind) {
   return results;
 }
 
-// Resolve a YouTube video key to a full player response, trying VISIONOS
-// first, then IOS, then ANDROID. Returns { response, client } or null.
+// Resolve a YouTube video key to a full player response, trying multiple
+// InnerTube clients. Returns { response, client } or null.
+// Order: VISIONOS → IOS → ANDROID → WEB_EMBEDDED → TV_SAMSUNG.
+// WEB_EMBEDDED is the key fallback for flagged datacenter IPs — it still
+// answers when VISIONOS/IOS/ANDROID return LOGIN_REQUIRED (yt-dlp PR #44,
+// Dec 2026).
 async function resolvePlayable(videoKey) {
-  // VISIONOS first (no PO token, plain URLs).
-  try {
-    const resp = await innertubePlayer(videoKey, 'visionos');
-    if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
-      return { response: resp, client: 'VISIONOS' };
+  const clients = ['visionos', 'ios', 'android', 'web_embedded', 'tv_samsung'];
+  for (const client of clients) {
+    try {
+      const resp = await innertubePlayer(videoKey, client);
+      if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
+        return { response: resp, client };
+      }
+    } catch (e) {
+      console.warn(`[innertube] ${client} failed for ${videoKey}: ${e.message}`);
     }
-  } catch (e) {
-    console.warn(`[innertube] VISIONOS failed for ${videoKey}: ${e.message}`);
-  }
-  // IOS fallback.
-  try {
-    const resp = await innertubePlayer(videoKey, 'ios');
-    if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
-      return { response: resp, client: 'IOS' };
-    }
-  } catch (e) {
-    console.warn(`[innertube] IOS failed for ${videoKey}: ${e.message}`);
-  }
-  // ANDROID fallback (kids videos VISIONOS can't play).
-  try {
-    const resp = await innertubePlayer(videoKey, 'android');
-    if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
-      return { response: resp, client: 'ANDROID' };
-    }
-  } catch (e) {
-    console.warn(`[innertube] ANDROID failed for ${videoKey}: ${e.message}`);
   }
   return null;
 }

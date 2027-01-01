@@ -249,7 +249,7 @@ test('GET /t/:id returns trailer list with stream + player URLs', async (t) => {
   assert.equal(body.best.site, 'youtube');
   assert.ok(body.stream_url.includes('/y/dQw4w9WgXcQ'), 'stream_url points at DASH manifest');
   assert.ok(body.player_url.includes('/p/dQw4w9WgXcQ'), 'player_url points at player page');
-  assert.equal(body.stream_info.client, 'VISIONOS', 'uses VISIONOS client');
+  assert.equal(body.stream_info.client, 'visionos', 'uses VISIONOS client');
   assert.equal(body.stream_info.video.itag, 137, 'best video = 1080p itag 137');
   assert.equal(body.stream_info.audio.itag, 140, 'best audio = itag 140');
   assert.ok(Array.isArray(body.trailers));
