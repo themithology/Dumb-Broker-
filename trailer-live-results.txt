@@ -16,46 +16,46 @@ POT_PROVIDER_URL=(empty)
   ✓ has audio codecs
 
 --- server stderr ---
-peer(bmXO…fgyo) - UAPI: Updating preshared key
-DEBUG: 2027/01/01 00:54:25 peer(bmXO…fgyo) - UAPI: Updating endpoint
-DEBUG: 2027/01/01 00:54:25 peer(bmXO…fgyo) - UAPI: Adding allowedip
-DEBUG: 2027/01/01 00:54:25 peer(bmXO…fgyo) - UAPI: Adding allowedip
-DEBUG: 2027/01/01 00:54:25 peer(bmXO…fgyo) - Starting
-DEBUG: 2027/01/01 00:54:25 peer(bmXO…fgyo) - Routine: sequential receiver - started
-DEBUG: 2027/01/01 00:54:25 peer(bmXO…fgyo) - Routine: sequential sender - started
-[wireproxy] DEBUG: 2027/01/01 00:54:25 UDP bind has been updated
-DEBUG: 2027/01/01 00:54:25 Interface state was Down, requested Up, now Up
-DEBUG: 2027/01/01 00:54:25 Routine: receive incoming v4 - started
-[wireproxy] DEBUG: 2027/01/01 00:54:25 Routine: receive incoming v6 - started
-[wireproxy] DEBUG: 2027/01/01 00:54:26 peer(bmXO…fgyo) - Sending handshake initiation
-[wireproxy] DEBUG: 2027/01/01 00:54:27 peer(bmXO…fgyo) - Received handshake response
-[wireproxy] 2027/01/01 00:54:30 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:32 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:33 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:35 Resolving address for www.youtube.com
+01 01:02:23 peer(bmXO…fgyo) - UAPI: Adding allowedip
+DEBUG: 2027/01/01 01:02:23 peer(bmXO…fgyo) - UAPI: Adding allowedip
+DEBUG: 2027/01/01 01:02:23 peer(bmXO…fgyo) - Starting
+DEBUG: 2027/01/01 01:02:23 Interface state was Down, requested Up, now Up
+DEBUG: 2027/01/01 01:02:23 peer(bmXO…fgyo) - Routine: sequential sender - started
+DEBUG: 2027/01/01 01:02:23 peer(bmXO…fgyo) - Routine: sequential receiver - started
+DEBUG: 2027/01/01 01:02:23 Routine: decryption worker 4 - started
+DEBUG: 2027/01/01 01:02:23 Routine: handshake worker 4 - started
+DEBUG: 2027/01/01 01:02:23 Routine: handshake worker 3 - started
+DEBUG: 2027/01/01 01:02:23 Routine: receive incoming v4 - started
+[wireproxy] DEBUG: 2027/01/01 01:02:23 Routine: receive incoming v6 - started
+[wireproxy] DEBUG: 2027/01/01 01:02:24 peer(bmXO…fgyo) - Sending handshake initiation
+[wireproxy] DEBUG: 2027/01/01 01:02:25 peer(bmXO…fgyo) - Received handshake response
+[wireproxy] 2027/01/01 01:02:29 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:30 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:32 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:33 Resolving address for www.youtube.com
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:54:36 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:37 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:39 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:40 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:34 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:36 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:37 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:39 Resolving address for www.youtube.com
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:54:41 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:42 Resolving address for www.youtube.com
-[ytdl] android_vr: extracted 4 format(s) (2573ms, code 0)
+[wireproxy] 2027/01/01 01:02:40 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:42 Resolving address for www.youtube.com
+[ytdl] android_vr: extracted 4 format(s) (2823ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
-[wireproxy] 2027/01/01 00:54:44 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:45 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:47 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:48 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:43 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:44 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:45 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:47 Resolving address for www.youtube.com
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:54:49 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:51 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:52 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:53 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:48 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:50 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:51 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:52 Resolving address for www.youtube.com
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:54:54 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:54:56 Resolving address for www.youtube.com
-[ytdl] android_vr: extracted 5 format(s) (2344ms, code 0)
+[wireproxy] 2027/01/01 01:02:54 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:02:55 Resolving address for www.youtube.com
+[ytdl] android_vr: extracted 5 format(s) (2686ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
-[probe] cached 0B for https://rr1---sn-p5qs7nd7.googlevideo.com/videoplayback?expire=1798786496&ei=YPk...
+[probe] cached 0B for https://rr5---sn-aj2im9-5j.googlevideo.com/videoplayback?expire=1798786975&ei=P_...
 
