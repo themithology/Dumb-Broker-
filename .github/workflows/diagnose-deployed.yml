@@ -1,0 +1,32 @@
+name: Diagnose Deployed
+
+on:
+  workflow_dispatch:
+
+jobs:
+  hit-endpoints:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Hit deployed /p/ endpoint
+        run: |
+          echo "=== /p/dfeUzm6KF4g ==="
+          curl -s -w "\nHTTP_CODE:%{http_code}" \
+            -H "User-Agent: Mozilla/5.0" \
+            https://subss.theogpiratebot.to/p/dfeUzm6KF4g 2>&1 || echo "CURL_FAILED:$?"
+
+      - name: Hit deployed /formats/ endpoint
+        run: |
+          echo "=== /formats/dfeUzm6KF4g ==="
+          curl -s -w "\nHTTP_CODE:%{http_code}" \
+            -H "User-Agent: Mozilla/5.0" \
+            https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 2000 || echo "CURL_FAILED:$?"
+
+      - name: Hit deployed /diagnose endpoint
+        run: |
+          echo "=== /diagnose ==="
+          curl -s -w "\nHTTP_CODE:%{http_code}" \
+            -H "User-Agent: Mozilla/5.0" \
+            https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
