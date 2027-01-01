@@ -164,6 +164,37 @@ async function main() {
   fs.writeFileSync(path.join(ROOT, 'trailer-live-results.txt'), log.join('\n') + '\n');
   say(`\nResults written to trailer-live-results.txt`);
 
+  // Also create a GitHub Gist so the results are accessible via API.
+  try {
+    const token = process.env.GITHUB_TOKEN;
+    if (token) {
+      const gistBody = JSON.stringify({
+        description: `Trailer live test results ${new Date().toISOString()}`,
+        public: false,
+        files: { 'trailer-live-results.txt': { content: log.join('\n') } },
+      });
+      const gistRes = await fetch('https://api.github.com/gists', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+        },
+        body: gistBody,
+      });
+      if (gistRes.ok) {
+        const gist = await gistRes.json();
+        say(`\nGist created: ${gist.html_url}`);
+        fs.writeFileSync(path.join(ROOT, 'gist-url.txt'), gist.html_url);
+      } else {
+        say(`\nGist creation failed: HTTP ${gistRes.status}`);
+      }
+    }
+  } catch (e) {
+    say(`\nGist creation error: ${e.message}`);
+  }
+
   process.exit(failed > 0 ? 1 : 0);
 }
 
