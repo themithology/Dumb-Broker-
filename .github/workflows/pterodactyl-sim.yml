@@ -192,11 +192,13 @@ jobs:
       - name: Upload diagnostic report
         if: always()
         run: |
-          # Remove stale log file FIRST so failed docker logs never leaves
-          # old content from a previous checkout behind.
-          rm -f ptero-sim-logs.txt
-          # Capture container logs — always runs even if the test step failed.
-          docker logs ptero-test > ptero-sim-logs.txt 2>&1 || echo "(docker logs failed — container may have exited)" >> ptero-sim-logs.txt
+          # If the "Run server" step already wrote streaming test results to
+          # ptero-sim-logs.txt, preserve them. Only capture docker logs if the
+          # file is missing or empty (e.g. the step failed before writing).
+          if [ ! -s ptero-sim-logs.txt ]; then
+            rm -f ptero-sim-logs.txt
+            docker logs ptero-test > ptero-sim-logs.txt 2>&1 || echo "(docker logs failed — container may have exited)" >> ptero-sim-logs.txt
+          fi
 
           git config user.name "ci-probe"
           git config user.email "ci@probe.local"
