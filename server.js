@@ -22,7 +22,7 @@ import https from 'node:https';
 import { URL, fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { getInfo, downloadFromInfo } from '@resync-tv/yt-dlp';
 
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
 const VERSION = '1.0.0';
@@ -967,81 +967,56 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </html>`;
 }
 
-// Run yt-dlp with given args, collect stdout/stderr, resolve with exit code.
-function runYtDlp(args) {
-  return new Promise((resolve) => {
-    const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    proc.stdout.on('data', (d) => { stdout += d.toString(); });
-    proc.stderr.on('data', (d) => { stderr += d.toString(); });
-    proc.on('close', (code) => resolve({ code, stdout, stderr }));
-    proc.on('error', (e) => resolve({ code: -1, stdout: '', stderr: e.message }));
-  });
-}
-
-// GET /formats/:key — resolve available formats via yt-dlp --list-formats.
+// GET /formats/:key — resolve available formats via @resync-tv/yt-dlp.
 async function handleFormats(req, res, u, key) {
   const cacheKey = `formats:${key}`;
   const cached = RESP_CACHE.get(cacheKey);
   if (cached) return send(res, 200, cached);
 
   const url = `https://www.youtube.com/watch?v=${key}`;
-  const { code, stdout, stderr } = await runYtDlp([
-    '--no-warnings',
-    '--no-playlist',
-    '-J',
-    url,
-  ]);
 
-  if (code !== 0) {
-    return send(res, 400, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
-  }
-
-  let info;
   try {
-    info = JSON.parse(stdout);
-  } catch {
-    return send(res, 400, { error: 'failed to parse yt-dlp JSON output', key });
+    const info = await getInfo(url, ['--no-playlist']);
+
+    const formats = [];
+    const allFormats = [
+      ...(info.formats || []),
+      ...(info.adaptive_formats || []),
+    ];
+
+    for (const f of allFormats) {
+      const height = f.height || 0;
+      const vcodec = f.vcodec || 'none';
+      const acodec = f.acodec || 'none';
+      const ext = f.ext || 'mp4';
+      const bitrate = f.tbr || f.bitrate || 0;
+      const formatId = f.format_id || '';
+      const fUrl = f.url || '';
+
+      let type;
+      if (vcodec !== 'none' && acodec !== 'none') type = 'progressive';
+      else if (vcodec !== 'none') type = 'video';
+      else if (acodec !== 'none') type = 'audio';
+      else continue;
+
+      formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type, url: fUrl });
+    }
+
+    const body = JSON.stringify({ key, formats });
+    RESP_CACHE.set(cacheKey, body);
+    return send(res, 200, body);
+  } catch (e) {
+    return send(res, 400, { error: e.message || 'yt-dlp error', key });
   }
-
-  const formats = [];
-  const allFormats = [
-    ...(info.formats || []),
-    ...(info.adaptive_formats || []),
-  ];
-
-  for (const f of allFormats) {
-    const height = f.height || 0;
-    const vcodec = f.vcodec || 'none';
-    const acodec = f.acodec || 'none';
-    const ext = f.ext || 'mp4';
-    const bitrate = f.bitrate || 0;
-    const formatId = f.format_id || '';
-    const fUrl = f.url || '';
-
-    let type;
-    if (vcodec !== 'none' && acodec !== 'none') type = 'progressive';
-    else if (vcodec !== 'none') type = 'video';
-    else if (acodec !== 'none') type = 'audio';
-    else continue;
-
-    formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type, url: fUrl });
-  }
-
-  const body = JSON.stringify({ key, formats });
-  RESP_CACHE.set(cacheKey, body);
-  return send(res, 200, body);
 }
 
-// GET /stream/:key — stream video via yt-dlp.
-// Uses the exact same args as the proven test-ytdl.js download endpoint.
+// GET /stream/:key — stream video via @resync-tv/yt-dlp.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
-  // Build format expression — exact same pattern as test-ytdl.js
+  // Build format expression
   const q = u.searchParams.get('q');
   let formatExpr = 'bv*[height<=720]+ba/b[height<=720]';
   if (q) {
@@ -1051,46 +1026,45 @@ async function handleStream(req, res, u, key) {
     }
   }
 
-  const args = [
-    '--no-warnings',
-    '--no-playlist',
-    '-f', formatExpr,
-    '-o', '-',  // stdout
-    '--force-keyframes-at-cuts',
-    url,
-  ];
+  try {
+    // Resolve the video info with the desired format
+    const info = await getInfo(url, ['-f', formatExpr, '--no-playlist']);
 
-  const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    // Stream the download to stdout (destination "-")
+    const proc = downloadFromInfo(info, '-');
 
-  let stderr = '';
-  proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    let stderr = '';
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
 
-  proc.stdout.on('data', (chunk) => {
-    if (!res.headersSent) {
-      res.writeHead(200, {
-        'Content-Type': 'video/mp4',
-        'Content-Disposition': 'inline',
-        'Accept-Ranges': 'bytes',
-      });
-    }
-    res.write(chunk);
-  });
+    proc.stdout.on('data', (chunk) => {
+      if (!res.headersSent) {
+        res.writeHead(200, {
+          'Content-Type': 'video/mp4',
+          'Content-Disposition': 'inline',
+          'Accept-Ranges': 'bytes',
+        });
+      }
+      res.write(chunk);
+    });
 
-  proc.on('close', (code) => {
-    if (code !== 0 && !res.headersSent) {
-      send(res, 500, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
-    } else {
-      res.end();
-    }
-  });
+    proc.on('close', (code) => {
+      if (code !== 0 && !res.headersSent) {
+        send(res, 500, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
+      } else {
+        res.end();
+      }
+    });
 
-  proc.on('error', (e) => {
-    if (!res.headersSent) {
-      send(res, 500, { error: e.message, key });
-    } else {
-      res.end();
-    }
-  });
+    proc.on('error', (e) => {
+      if (!res.headersSent) {
+        send(res, 500, { error: e.message, key });
+      } else {
+        res.end();
+      }
+    });
+  } catch (e) {
+    return send(res, 500, { error: e.message || 'yt-dlp error', key });
+  }
 }
 
 // --------------------------------------------------------------------------

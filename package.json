@@ -1,7 +1,7 @@
 {
   "name": "dumb-broker-subtitles-api",
   "version": "1.0.0",
-  "description": "Dependency-free Node.js API that serves subtitle lists keyed by TMDB id (movie / episode).",
+  "description": "Node.js API that serves subtitle lists keyed by TMDB id (movie / episode) + YouTube trailer streaming via yt-dlp.",
   "type": "module",
   "main": "server.js",
   "scripts": {
@@ -12,6 +12,8 @@
   "engines": {
     "node": ">=20"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@resync-tv/yt-dlp": "^0.5.1"
+  },
   "license": "MIT"
 }

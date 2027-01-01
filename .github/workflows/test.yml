@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm install
       - run: npm test
 
   # Live integration test: real keyless upstream addons (primary + fallback), real subtitles.
@@ -24,6 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm install
       - name: Run live integration test (real keyless upstreams)
         env:
           UPSTREAM_BASE: https://opensubtitles-v3.strem.io,https://subtitles.website/stremio
@@ -40,8 +42,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install yt-dlp
-        run: pip install --break-system-packages yt-dlp
+      - run: npm install
       - name: Run live trailer streaming test
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
@@ -95,9 +96,12 @@ jobs:
             curl -sk --connect-timeout 10 --max-time 15 "${DEPLOY_URL}/p/dQw4w9WgXcQ" 2>&1 | head -c 300
             echo ""
             echo ""
-            echo "## GET /sw.js"
-            curl -sk --connect-timeout 10 --max-time 15 "${DEPLOY_URL}/sw.js" 2>&1 | head -c 300
+            echo "## GET /formats/dQw4w9WgXcQ"
+            curl -sk --connect-timeout 10 --max-time 30 "${DEPLOY_URL}/formats/dQw4w9WgXcQ" 2>&1 | head -c 300
             echo ""
+            echo ""
+            echo "## GET /stream/dQw4w9WgXcQ (first 1KB)"
+            curl -sk --connect-timeout 10 --max-time 30 -r 0-1023 "${DEPLOY_URL}/stream/dQw4w9WgXcQ" 2>&1 | wc -c
             echo ""
             echo "## GET /m/550 (subtitles — control)"
             curl -sk --connect-timeout 10 --max-time 20 "${DEPLOY_URL}/m/550" 2>&1 | head -c 200
@@ -201,7 +205,7 @@ jobs:
           node-version: 22
       - name: Build deployment zip
         run: |
-          zip -q -j dumb-broker-subtitles-api.zip server.js sw.js package.json .env.example README.md .gitignore
+          zip -q -j dumb-broker-subtitles-api.zip server.js package.json .env.example README.md .gitignore
       - name: Verify zip structure (files at root, no folder)
         run: |
           unzip -l dumb-broker-subtitles-api.zip
