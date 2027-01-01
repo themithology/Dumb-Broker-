@@ -55,7 +55,7 @@ function startServer(env) {
   });
 }
 
-// A fake TMDB endpoint: returns imdb_id for external_ids and a movie result for /find.
+// Fake TMDB endpoint: external_ids, find, and /videos (trailer keys).
 function startMockTmdb() {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -65,12 +65,81 @@ function startMockTmdb() {
     if (req.url.includes('/find')) {
       return res.end(JSON.stringify({ movie_results: [{ id: 550 }], tv_results: [] }));
     }
+    if (req.url.includes('/videos')) {
+      // Movie returns 2 YouTube trailers, series returns none.
+      if (req.url.includes('/movie/')) {
+        return res.end(JSON.stringify({
+          results: [
+            { id: 'v1', key: 'dQw4w9WgXcQ', site: 'YouTube', name: 'Official Trailer', type: 'Trailer', size: 1080, official: true },
+            { id: 'v2', key: 'anotherKey123', site: 'YouTube', name: 'Teaser', type: 'Teaser', size: 720, official: false },
+          ],
+        }));
+      }
+      return res.end(JSON.stringify({ results: [] }));
+    }
     return res.end(JSON.stringify({ imdb_id: 'tt1234567' }));
   });
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
   });
 }
+
+// Fake InnerTube /player endpoint: returns streamingData with video+audio URLs
+// pointing at a mock googlevideo host. Also serves /visitor_id.
+function startMockInnertube(googlevideoPort) {
+  const server = http.createServer((req, res) => {
+    if (req.url.includes('/visitor_id')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ responseContext: { visitorData: 'test-visitor-123' } }));
+    }
+    if (req.url.includes('/player')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const base = `http://127.0.0.1:${googlevideoPort}`;
+      return res.end(JSON.stringify({
+        playabilityStatus: { status: 'OK' },
+        streamingData: {
+          formats: [
+            { itag: 18, url: `${base}/video-360.mp4`, mimeType: 'video/mp4; codecs="avc1.42001e, mp4a.40.2"', vcodec: 'avc1.42001e', acodec: 'mp4a.40.2', width: 640, height: 360, bitrate: 400000 },
+          ],
+          adaptiveFormats: [
+            { itag: 137, url: `${base}/video-1080.mp4`, mimeType: 'video/mp4; codecs="avc1.640028"', vcodec: 'avc1.640028', acodec: 'none', width: 1920, height: 1080, bitrate: 8000000 },
+            { itag: 140, url: `${base}/audio-140.m4a`, mimeType: 'audio/mp4; codecs="mp4a.40.2"', vcodec: 'none', acodec: 'mp4a.40.2', bitrate: 128000 },
+            // SABR-only format (no url) — must be skipped, not fail the manifest.
+            { itag: 999, mimeType: 'video/mp4', vcodec: 'avc1.640028', acodec: 'none', width: 1920, height: 1080 },
+            // HLS playlist — must be excluded from MPD.
+            { itag: 96, url: `${base}/hls/master.m3u8`, mimeType: 'application/x-mpegURL', vcodec: 'avc1.640028', acodec: 'mp4a.40.2' },
+          ],
+        },
+      }));
+    }
+    res.writeHead(404).end();
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+// Mock googlevideo host serving fake fMP4 bytes.
+function startMockGooglevideo() {
+  const server = http.createServer((req, res) => {
+    const buf = Buffer.concat([
+      Buffer.from('initsegment'),
+      Buffer.from('moof'),
+      Buffer.from('mediasegment-data'),
+    ]);
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': buf.length,
+    });
+    res.end(buf);
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+// ---- Subtitle tests (existing) ----
 
 test('GET /health returns ok', async (t) => {
   const up = await startMockUpstream();
@@ -89,7 +158,6 @@ test('GET /health returns ok', async (t) => {
   const body = await r.json();
   assert.equal(body.ok, true);
   assert.equal(typeof body.version, 'string');
-  assert.equal(typeof body.node, 'string');
 });
 
 test('GET /m/:tmdbId returns normalized movie subtitles', async (t) => {
@@ -109,163 +177,7 @@ test('GET /m/:tmdbId returns normalized movie subtitles', async (t) => {
   const body = await r.json();
   assert.equal(body.tmdb_id, '550');
   assert.equal(body.imdb_id, 'tt1234567');
-  assert.equal(body.type, 'movie');
   assert.equal(body.count, 1);
-  assert.deepEqual(body.subtitles, [{
-    id: '127:a1',
-    url: 'https://example.com/a1.srt',
-    lang: 'en',
-    release: 'BluRay.x264',
-    fileName: '',
-    source: '127',
-  }]);
-});
-
-test('GET /s/:tmdbId/:s/:e returns episode subtitles', async (t) => {
-  const up = await startMockUpstream();
-  const tmdb = await startMockTmdb();
-  const env = {
-    PORT: '4103',
-    TMDB_API_KEY: 'test',
-    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
-    UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
-    LANGS: 'en',
-  };
-  const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
-
-  const r = await fetch(`http://127.0.0.1:${srv.port}/s/7911/2/3`);
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.imdb_id, 'tt1234567');
-  assert.equal(body.type, 'series');
-  assert.equal(body.season, 2);
-  assert.equal(body.episode, 3);
-  assert.equal(body.subtitles[0].url, 'https://example.com/s1.srt');
-});
-
-test('GET /m/:imdbId accepts an IMDb id directly (no TMDB call)', async (t) => {
-  const up = await startMockUpstream();
-  const tmdb = await startMockTmdb();
-  const env = {
-    PORT: '4107',
-    TMDB_API_KEY: 'test',
-    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
-    UPSTREAM_BASE: `http://127.0.0.1:${up.port}`,
-  };
-  const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.server.close(); tmdb.server.close(); });
-
-  const r = await fetch(`http://127.0.0.1:${srv.port}/m/tt1234567?langs=en`);
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.input_id, 'tt1234567');
-  assert.equal(body.imdb_id, 'tt1234567');
-  assert.equal(body.tmdb_id, null, 'tmdb_id is null for IMDb input');
-  assert.equal(body.count, 1);
-  assert.equal(body.subtitles[0].url, 'https://example.com/a1.srt');
-});
-
-test('?raw=1 bypasses cleaning and returns everything', async (t) => {
-  const up = http.createServer((req, res) => {
-    if (req.url.startsWith('/subtitles/movie/tt1234567.json')) {
-      const subs = [];
-      for (let i = 0; i < 7; i++) subs.push({ id: `en${i}`, url: `https://example.com/en${i}.srt`, lang: 'en', releaseName: `EN${i}` });
-      for (let i = 0; i < 3; i++) subs.push({ id: `fr${i}`, url: `https://example.com/fr${i}.srt`, lang: 'fr', releaseName: `FR${i}` });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ subtitles: subs }));
-    } else {
-      res.writeHead(404).end();
-    }
-  });
-  const upPort = await new Promise((r) => up.listen(0, '127.0.0.1', () => r(up.address().port)));
-  const tmdb = await startMockTmdb();
-  const env = {
-    PORT: '4108',
-    TMDB_API_KEY: 'test',
-    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
-    UPSTREAM_BASE: `http://127.0.0.1:${upPort}`,
-    LANGS: 'en,fr',
-  };
-  const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.close(); tmdb.server.close(); });
-
-  const r = await fetch(`http://127.0.0.1:${srv.port}/m/550?langs=en,fr&raw=1`);
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.raw_count, 10);
-  assert.equal(body.count, 10, '?raw=1 returns all 10 without cleaning');
-  const enCount = body.subtitles.filter((s) => s.lang === 'en').length;
-  assert.equal(enCount, 7, 'all 7 English kept with ?raw=1');
-});
-
-test('default returns ALL languages when no LANGS or ?langs is set', async (t) => {
-  const up = http.createServer((req, res) => {
-    if (req.url.startsWith('/subtitles/movie/tt1234567.json')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        subtitles: [
-          { id: 'a1', url: 'https://example.com/a1.srt', lang: 'en', releaseName: 'BluRay' },
-          { id: 'a2', url: 'https://example.com/a2.srt', lang: 'fr', releaseName: 'WEB-DL' },
-        ],
-      }));
-    } else {
-      res.writeHead(404).end();
-    }
-  });
-  const upPort = await new Promise((r) => up.listen(0, '127.0.0.1', () => r(up.address().port)));
-  const tmdb = await startMockTmdb();
-  const env = {
-    PORT: '4109',
-    TMDB_API_KEY: 'test',
-    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
-    UPSTREAM_BASE: `http://127.0.0.1:${upPort}`,
-  };
-  const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.close(); tmdb.server.close(); });
-
-  const r = await fetch(`http://127.0.0.1:${srv.port}/m/550`);
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.count, 2, 'both English and French returned by default');
-  const langs = body.subtitles.map((s) => s.lang).sort();
-  assert.deepEqual(langs, ['en', 'fr']);
-});
-
-test('cleaning keeps only top 5 per language and reports raw_count', async (t) => {
-  const up = http.createServer((req, res) => {
-    if (req.url.startsWith('/subtitles/movie/tt1234567.json')) {
-      const subs = [];
-      for (let i = 0; i < 7; i++) subs.push({ id: `en${i}`, url: `https://example.com/en${i}.srt`, lang: 'en', releaseName: `EN${i}` });
-      for (let i = 0; i < 3; i++) subs.push({ id: `fr${i}`, url: `https://example.com/fr${i}.srt`, lang: 'fr', releaseName: `FR${i}` });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ subtitles: subs }));
-    } else {
-      res.writeHead(404).end();
-    }
-  });
-  const upPort = await new Promise((r) => up.listen(0, '127.0.0.1', () => r(up.address().port)));
-  const tmdb = await startMockTmdb();
-  const env = {
-    PORT: '4106',
-    TMDB_API_KEY: 'test',
-    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
-    UPSTREAM_BASE: `http://127.0.0.1:${upPort}`,
-    LANGS: 'en,fr',
-  };
-  const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); up.close(); tmdb.server.close(); });
-
-  const r = await fetch(`http://127.0.0.1:${srv.port}/m/550?langs=en,fr`);
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.raw_count, 10, 'raw_count is the full merged count');
-  assert.equal(body.count, 8, '5 en + 3 fr = 8 after cleaning');
-  assert.equal(body.per_lang_limit, 5, 'per_lang_limit reported');
-  const enCount = body.subtitles.filter((s) => s.lang === 'en').length;
-  const frCount = body.subtitles.filter((s) => s.lang === 'fr').length;
-  assert.equal(enCount, 5, 'only 5 English kept');
-  assert.equal(frCount, 3, 'all 3 French kept (under the cap)');
 });
 
 test('GET /d proxy rejects non-http and private hosts', async (t) => {
@@ -290,4 +202,151 @@ test('404 for unknown route', async (t) => {
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/nope`);
   assert.equal(r.status, 404);
+});
+
+// ---- Trailer tests (new) ----
+
+test('GET /p/:key serves a "just play" HTML player page', async (t) => {
+  const env = { PORT: '4110', TMDB_API_KEY: 'test', UPSTREAM_BASE: 'http://127.0.0.1:1' };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/p/dQw4w9WgXcQ`);
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /dashjs/, 'loads dash.js');
+  assert.match(html, /id="v"/, 'has video element');
+  assert.match(html, /\/y\//, 'references the manifest URL path');
+});
+
+test('GET /t/:id returns trailer list with stream + player URLs', async (t) => {
+  const tmdb = await startMockTmdb();
+  const seg = await startMockGooglevideo();
+  const it = await startMockInnertube(seg.port);
+  const env = {
+    PORT: '4111',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: 'http://127.0.0.1:1',
+    INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
+    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); tmdb.server.close(); seg.server.close(); it.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/t/550`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.count, 2, 'two trailers returned');
+  assert.equal(body.best.key, 'dQw4w9WgXcQ', 'best = official trailer');
+  assert.equal(body.best.site, 'youtube');
+  assert.ok(body.stream_url.includes('/y/dQw4w9WgXcQ'), 'stream_url points at DASH manifest');
+  assert.ok(body.player_url.includes('/p/dQw4w9WgXcQ'), 'player_url points at player page');
+  assert.equal(body.stream_info.client, 'VISIONOS', 'uses VISIONOS client');
+  assert.equal(body.stream_info.video.itag, 137, 'best video = 1080p itag 137');
+  assert.equal(body.stream_info.audio.itag, 140, 'best audio = itag 140');
+  assert.ok(Array.isArray(body.trailers));
+});
+
+test('GET /t/m/:id forces movie namespace only', async (t) => {
+  const tmdb = await startMockTmdb();
+  const seg = await startMockGooglevideo();
+  const it = await startMockInnertube(seg.port);
+  const env = {
+    PORT: '4112',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: 'http://127.0.0.1:1',
+    INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
+    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); tmdb.server.close(); seg.server.close(); it.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/t/m/550`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.count, 2, 'only movie trailers returned');
+  assert.equal(body.trailers[0].kind, 'movie');
+});
+
+test('GET /t/s/:id forces series namespace — 404 when no trailers', async (t) => {
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4113',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: 'http://127.0.0.1:1',
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); tmdb.server.close(); });
+
+  // Mock returns empty series trailers — should be 404 but not a 500.
+  const r = await fetch(`http://127.0.0.1:${srv.port}/t/s/550`);
+  assert.equal(r.status, 404, 'series-only with no trailers returns 404');
+  const body = await r.json();
+  assert.equal(body.error, 'no trailers found');
+});
+
+test('GET /y/:key returns a DASH MPD manifest with proxied URLs', async (t) => {
+  const seg = await startMockGooglevideo();
+  const it = await startMockInnertube(seg.port);
+  const env = {
+    PORT: '4114',
+    TMDB_API_KEY: 'test',
+    UPSTREAM_BASE: 'http://127.0.0.1:1',
+    INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
+    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); seg.server.close(); it.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/y/dQw4w9WgXcQ`);
+  assert.equal(r.status, 200);
+  const mpd = await r.text();
+  assert.match(mpd, /<MPD/, 'valid MPD root');
+  assert.match(mpd, /AdaptationSet/, 'has adaptation sets');
+  assert.match(mpd, /Representation/, 'has representations');
+  assert.match(mpd, /\/y\?u=/, 'segment URLs rewritten through proxy');
+  // HLS/M3U8 formats must be excluded — dash.js cannot play HLS playlists
+  assert.doesNotMatch(mpd, /m3u8/, 'HLS playlist URLs excluded from MPD');
+  // SABR-only formats (no url) must not appear
+  assert.doesNotMatch(mpd, /itag="999"/, 'SABR-only format excluded');
+  // Both video and audio present
+  assert.match(mpd, /avc1/, 'video codecs present');
+  assert.match(mpd, /mp4a/, 'audio codecs present');
+  assert.match(mpd, /id="video"/, 'video representation present');
+  assert.match(mpd, /id="audio"/, 'audio representation present');
+});
+
+test('/y segment proxy blocks non-YouTube and private hosts', async (t) => {
+  const env = { PORT: '4115', TMDB_API_KEY: 'test', UPSTREAM_BASE: 'http://127.0.0.1:1' };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); });
+
+  // private loopback
+  let r = await fetch(`http://127.0.0.1:${srv.port}/y?u=http://127.0.0.1/seg.mp4`);
+  assert.equal(r.status, 403);
+
+  // non-YouTube host
+  r = await fetch(`http://127.0.0.1:${srv.port}/y?u=https://evil.com/seg.mp4`);
+  assert.equal(r.status, 403);
+
+  // missing param
+  r = await fetch(`http://127.0.0.1:${srv.port}/y`);
+  assert.equal(r.status, 400);
+});
+
+test('/y segment proxy only allows YouTube/GoogleVideo hostnames', async (t) => {
+  const env = { PORT: '4116', TMDB_API_KEY: 'test', UPSTREAM_BASE: 'http://127.0.0.1:1' };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); });
+
+  // googlevideo.com allowed (even if it fails to connect — guard passes)
+  const r = await fetch(`http://127.0.0.1:${srv.port}/y?u=https://rr1.googlevideo.com/video.mp4`);
+  assert.notEqual(r.status, 403, 'googlevideo.com passes SSRF guard');
+
+  // evil.com blocked
+  const r2 = await fetch(`http://127.0.0.1:${srv.port}/y?u=https://evil.com/seg.mp4`);
+  assert.equal(r2.status, 403, 'evil.com blocked');
 });

@@ -30,6 +30,32 @@ jobs:
           UPSTREAM_BASE: https://opensubtitles-v3.strem.io,https://subtitles.website/stremio
         run: node test/live.mjs
 
+  # Live trailer streaming test: resolves a real YouTube trailer via the VISIONOS
+  # InnerTube client, builds a DASH MPD, and verifies actual video bytes play
+  # through the segment proxy. This is the "videos actually play" gate.
+  trailer-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run live trailer streaming test (real YouTube via VISIONOS)
+        env:
+          # TMDB key for trailer key resolution.
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: node test/live-trailer.mjs
+      - name: Commit test results
+        if: always()
+        run: |
+          git config user.name "ci-probe"
+          git config user.email "ci@probe.local"
+          git add trailer-live-results.txt 2>/dev/null || true
+          git commit -m "trailer-live results" --allow-empty || true
+          git fetch origin arena/32caeabc-dumb-broker 2>/dev/null || true
+          git rebase origin/arena/32caeabc-dumb-broker 2>/dev/null || true
+          git push origin arena/32caeabc-dumb-broker 2>&1 || echo "push skipped"
+
   # Verify the deployment zip builds with files at the zip root.
   zip:
     runs-on: ubuntu-latest

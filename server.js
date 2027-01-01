@@ -46,7 +46,51 @@ const CONFIG = {
   TMDB_CACHE_TTL: Number(process.env.TMDB_CACHE_TTL) || 86400,
   UPSTREAM_TIMEOUT: Number(process.env.UPSTREAM_TIMEOUT) || 20000,
   SUBS_PER_LANG: Number(process.env.SUBS_PER_LANG) || 5,
+  // --- Trailer streaming (InnerTube — the engine behind YoutubeExplode) ---
+  // Primary client: VISIONOS 1.02 (client name id 101). As of Aug 2026 this is
+  // what YoutubeExplode 6.6.2+ and yt-dlp use — returns plain playable stream
+  // URLs with NO PO token and NO cipher deciphering. ANDROID_VR was shut down
+  // by YouTube on 2026-08-17 (all formats 403/LOGIN_REQUIRED).
+  INNERTUBE_API_KEY: process.env.INNERTUBE_API_KEY || 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
+  INNERTUBE_TIMEOUT: Number(process.env.INNERTUBE_TIMEOUT) || 15000,
+  VISIONOS_CLIENT_VERSION: process.env.VISIONOS_CLIENT_VERSION || '1.02',
+  VISIONOS_USER_AGENT: process.env.VISIONOS_USER_AGENT ||
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+  VISITOR_DATA_TTL: Number(process.env.VISITOR_DATA_TTL) || 21600000, // 6h
+  TRAILER_CACHE_TTL: Number(process.env.TRAILER_CACHE_TTL) || 600,
 };
+
+// VISIONOS InnerTube client context — copied from yt-dlp master / YoutubeExplode
+// PR #965. Returns plain (non-ciphered) stream URLs that work without a PO
+// token. Requires visitorData to avoid LOGIN_REQUIRED.
+const VISIONOS_CONTEXT = {
+  client: {
+    clientName: 'VISIONOS',
+    clientVersion: CONFIG.VISIONOS_CLIENT_VERSION,
+    deviceMake: 'Apple',
+    deviceModel: 'RealityDevice17,1',
+    userAgent: CONFIG.VISIONOS_USER_AGENT,
+    osName: 'visionOS',
+    osVersion: '26.5.23O471',
+    hl: 'en',
+    gl: 'US',
+  },
+};
+
+// ANDROID fallback context — for "made for kids" videos VISIONOS can't play.
+// Still returns muxed itag-18 URLs.
+const ANDROID_CONTEXT = {
+  client: {
+    clientName: 'ANDROID',
+    clientVersion: '21.26.364',
+    androidSdkVersion: 30,
+    hl: 'en',
+    gl: 'US',
+  },
+};
+
+const INNERTUBE_BASE = process.env.INNERTUBE_BASE_URL || 'https://www.youtube.com/youtubei/v1/player';
+const VISITOR_ID_BASE = process.env.VISITOR_ID_BASE_URL || 'https://youtubei.googleapis.com/youtubei/v1/visitor_id';
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
 const LANG_ALIASES = {
@@ -342,6 +386,408 @@ async function handleProxy(req, res, u) {
 }
 
 // --------------------------------------------------------------------------
+// Trailer streaming via InnerTube (VISIONOS client — the YoutubeExplode fix)
+// --------------------------------------------------------------------------
+// YouTube stream URLs are IP-bound and expire in ~6h. The browser can't fetch
+// them directly, so every segment URL is rewritten through /y?u= which proxies
+// from this server's IP. The DASH MPD manifest (/y/:key) is built here.
+
+// Visitor data cache — VISIONOS requires a valid visitorData to avoid
+// LOGIN_REQUIRED. Fetched from the visitor_id endpoint, refreshed every 6h.
+const VISITOR_CACHE = makeCache(CONFIG.VISITOR_DATA_TTL * 1000);
+
+async function fetchVisitorData() {
+  const cached = VISITOR_CACHE.get('visitor');
+  if (cached) return cached;
+  try {
+    const body = JSON.stringify({
+      context: { client: { clientName: 'VISIONOS', clientVersion: CONFIG.VISIONOS_CLIENT_VERSION } },
+    });
+    const res = await fetch(`${VISITOR_ID_BASE}?prettyPrint=false`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': CONFIG.VISIONOS_USER_AGENT,
+        'X-YouTube-Client-Name': '101',
+        'X-YouTube-Client-Version': CONFIG.VISIONOS_CLIENT_VERSION,
+      },
+      body,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`visitor_id HTTP ${res.status}`);
+    const data = await res.json();
+    const vd = data?.responseContext?.visitorData || data?.visitorData;
+    if (!vd) throw new Error('no visitorData in response');
+    VISITOR_CACHE.set('visitor', vd);
+    return vd;
+  } catch (e) {
+    console.warn('[visitor] fetch failed:', e.message);
+    return null;
+  }
+}
+
+// Call the InnerTube /player endpoint with the VISIONOS client (primary) or
+// ANDROID (fallback for kids videos). Returns the player response JSON.
+async function innertubePlayer(videoId, useAndroid = false) {
+  const context = useAndroid ? ANDROID_CONTEXT : VISIONOS_CONTEXT;
+  const clientName = useAndroid ? 'ANDROID' : 'VISIONOS';
+  const clientVersion = useAndroid ? ANDROID_CONTEXT.client.clientVersion : CONFIG.VISIONOS_CLIENT_VERSION;
+  const ua = useAndroid
+    ? `com.google.android.youtube/${clientVersion} (Linux; U; Android 11) gzip`
+    : CONFIG.VISIONOS_USER_AGENT;
+  const clientId = useAndroid ? '3' : '101';
+
+  const visitorData = useAndroid ? null : await fetchVisitorData();
+
+  const payload = { videoId, context };
+  if (visitorData) {
+    payload.context.client.visitorData = visitorData;
+  }
+
+  const res = await fetch(`${INNERTUBE_BASE}?prettyPrint=false`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': ua,
+      'X-YouTube-Client-Name': clientId,
+      'X-YouTube-Client-Version': clientVersion,
+      ...(visitorData ? { 'X-Goog-Visitor-Id': visitorData } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(CONFIG.INNERTUBE_TIMEOUT),
+  });
+  if (!res.ok) throw new Error(`innertube HTTP ${res.status}`);
+  return res.json();
+}
+
+// Extract playable video+audio stream URLs from streamingData.
+// Skips SABR-only formats (no url field), signatureCipher formats, and HLS.
+// VISIONOS returns plain URLs (no cipher), ANDROID may return some ciphered.
+function extractStreams(streamingData) {
+  if (!streamingData) return { video: null, audio: null, formats: [] };
+
+  const all = [
+    ...(streamingData.adaptiveFormats || []),
+    ...(streamingData.formats || []),
+  ];
+
+  // Prefer MP4/H.264 video for browser compatibility.
+  const videoCandidates = [];
+  const audioCandidates = [];
+
+  for (const f of all) {
+    const url = f.url;
+    const sig = f.signatureCipher;
+    // Skip SABR-only (no progressive URL) and cipher-protected streams.
+    if (!url || sig) continue;
+    // Skip HLS playlists (dash.js can't play m3u8 directly in MPD).
+    if (/\.m3u8/.test(url) || /hls_playlist/.test(url)) continue;
+
+    const mime = f.mimeType || '';
+    const isVideo = /video/.test(mime) && f.vcodec && f.vcodec !== 'none';
+    const isAudio = /audio/.test(mime) && f.acodec && f.acodec !== 'none';
+
+    if (isVideo) {
+      videoCandidates.push({
+        url,
+        itag: f.itag,
+        width: f.width || 0,
+        height: f.height || 0,
+        vcodec: f.vcodec || '',
+        bitrate: f.bitrate || 0,
+        mime,
+      });
+    } else if (isAudio) {
+      audioCandidates.push({
+        url,
+        itag: f.itag,
+        acodec: f.acodec || '',
+        bitrate: f.bitrate || 0,
+        mime,
+      });
+    }
+  }
+
+  // Pick best video: prefer H.264 (avc1), highest resolution.
+  const h264 = videoCandidates.filter((v) => /avc1/.test(v.vcodec));
+  const bestVideo = (h264.length ? h264 : videoCandidates)
+    .sort((a, b) => (b.height * b.width) - (a.height * a.width))[0] || null;
+
+  // Pick best audio: highest bitrate.
+  const bestAudio = [...audioCandidates]
+    .sort((a, b) => b.bitrate - a.bitrate)[0] || null;
+
+  return { video: bestVideo, audio: bestAudio, formats: { videoCandidates, audioCandidates } };
+}
+
+// TMDB /videos endpoint — returns YouTube trailer keys for a movie or TV show.
+async function fetchTrailerKeys(tmdbId, kind) {
+  const media = kind === 'series' ? 'tv' : 'movie';
+  const base = `${CONFIG.TMDB_API_BASE}/${media}/${encodeURIComponent(tmdbId)}/videos`;
+  const url = CONFIG.TMDB_ACCESS_TOKEN ? base : `${base}?api_key=${encodeURIComponent(CONFIG.TMDB_API_KEY)}`;
+  const res = await fetch(url, { headers: tmdbVideosHeaders(), signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`TMDB videos HTTP ${res.status}`);
+  const data = await res.json();
+  const results = (data.results || [])
+    .filter((v) => v.site === 'YouTube' && v.key)
+    .sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0));
+  return results;
+}
+
+// Resolve a YouTube video key to a full player response, trying VISIONOS
+// first then ANDROID fallback. Returns { response, client } or null.
+async function resolvePlayable(videoKey) {
+  // VISIONOS first (no PO token, plain URLs).
+  try {
+    const resp = await innertubePlayer(videoKey, false);
+    if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
+      return { response: resp, client: 'VISIONOS' };
+    }
+  } catch (e) {
+    console.warn(`[innertube] VISIONOS failed for ${videoKey}: ${e.message}`);
+  }
+  // ANDROID fallback (kids videos VISIONOS can't play).
+  try {
+    const resp = await innertubePlayer(videoKey, true);
+    if (resp?.playabilityStatus?.status === 'OK' || resp?.streamingData) {
+      return { response: resp, client: 'ANDROID' };
+    }
+  } catch (e) {
+    console.warn(`[innertube] ANDROID failed for ${videoKey}: ${e.message}`);
+  }
+  return null;
+}
+
+// Build a DASH MPD manifest from resolved video+audio streams.
+// All segment URLs are rewritten through /y?u= so the browser fetches from
+// this server's IP (stream URLs are IP-bound).
+function buildDashMpd(video, audio, origin) {
+  const proxy = (u) => `${origin}/y?u=${encodeURIComponent(u)}`;
+
+  const reps = [];
+  if (video) {
+    reps.push({
+      id: 'video',
+      mime: 'video/mp4',
+      codecs: video.vcodec || 'avc1.640028',
+      width: video.width || 1280,
+      height: video.height || 720,
+      url: proxy(video.url),
+    });
+  }
+  if (audio) {
+    reps.push({
+      id: 'audio',
+      mime: 'audio/mp4',
+      codecs: audio.acodec || 'mp4a.40.2',
+      url: proxy(audio.url),
+    });
+  }
+
+  const repXml = reps.map((r) => `  <Representation id="${r.id}" mimeType="${r.mime}" codecs="${r.codecs}"${r.width ? ` width="${r.width}" height="${r.height}"` : ''}>
+    <BaseURL>${r.url}</BaseURL>
+  </Representation>`).join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+  <Period>
+    <AdaptationSet mimeType="video/mp4">
+${repXml}
+    </AdaptationSet>
+  </Period>
+</MPD>`;
+}
+
+// SSRF guard for YouTube/Google segment proxy — only allow googlevideo.com
+// and youtube.com hosts (where stream segments live).
+function isYtSegmentHost(host) {
+  const h = host.toLowerCase().replace(/^www\./, '');
+  return h.endsWith('googlevideo.com') || h.endsWith('youtube.com') || h.endsWith('youtube-nocookie.com');
+}
+
+async function handleSegment(req, res, u) {
+  const target = u.searchParams.get('u');
+  if (!target) return send(res, 400, { error: 'missing ?u=' });
+  let t;
+  try {
+    t = new URL(target);
+  } catch {
+    return send(res, 400, { error: 'invalid ?u=' });
+  }
+  if (t.protocol !== 'https:' && t.protocol !== 'http:') return send(res, 400, { error: 'only https allowed' });
+  if (!isYtSegmentHost(t.hostname)) return send(res, 403, { error: 'blocked host (only YouTube/GoogleVideo)' });
+
+  try {
+    // Forward the Range header so seekable video works (206 Partial Content).
+    const range = req.headers.range;
+    const headers = {
+      'User-Agent': CONFIG.VISIONOS_USER_AGENT,
+      'Accept-Encoding': 'identity',
+    };
+    if (range) headers.Range = range;
+    const sub = await fetch(t, {
+      headers,
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!sub.ok && sub.status !== 206) {
+      return send(res, sub.status, { error: `segment proxy upstream HTTP ${sub.status}` });
+    }
+    const outHeaders = {
+      'Content-Type': sub.headers.get('content-type') || 'video/mp4',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=3600',
+      'Accept-Ranges': 'bytes',
+    };
+    if (sub.status === 206) {
+      const cr = sub.headers.get('content-range');
+      if (cr) outHeaders['Content-Range'] = cr;
+    }
+    res.writeHead(sub.status, outHeaders);
+    for await (const chunk of sub.body) res.write(chunk);
+    res.end();
+  } catch (e) {
+    return send(res, 502, { error: `segment proxy failed: ${e.message}` });
+  }
+}
+
+// GET /y/:key — DASH MPD manifest for a YouTube video key.
+async function handleManifest(req, res, u, key) {
+  const cacheKey = `mpd:${key}`;
+  const cached = RESP_CACHE.get(cacheKey);
+  if (cached) return send(res, 200, cached, 'application/xml');
+
+  const resolved = await resolvePlayable(key);
+  if (!resolved) {
+    return send(res, 502, { error: 'could not resolve playable streams (all clients failed)', key });
+  }
+
+  const { response } = resolved;
+  const { video, audio } = extractStreams(response.streamingData);
+
+  if (!video && !audio) {
+    return send(res, 502, { error: 'no playable video or audio streams found (SABR-only or blocked)', key });
+  }
+
+  const origin = `${u.protocol}//${u.host}`;
+  const mpd = buildDashMpd(video, audio, origin);
+  RESP_CACHE.set(cacheKey, mpd);
+  return send(res, 200, mpd, 'application/xml');
+}
+
+// GET /t/:id — trailer list + best stream/player URLs for a TMDB/IMDb id.
+async function handleTrailers(req, res, u, id, kindFilter) {
+  const cacheKey = `trailers:${id}:${kindFilter || 'all'}`;
+  const cached = RESP_CACHE.get(cacheKey);
+  if (cached) return send(res, 200, cached);
+
+  const ids = await resolveTmdbIds(id, kindFilter);
+  if (ids.length === 0) {
+    return send(res, 404, { error: 'tmdb id not found', id });
+  }
+
+  // Collect trailer keys across all resolved namespaces.
+  const seen = new Set();
+  const trailers = [];
+  for (const { tmdbId, kind } of ids) {
+    try {
+      const keys = await fetchTrailerKeys(tmdbId, kind);
+      for (const v of keys) {
+        if (seen.has(v.key)) continue;
+        seen.add(v.key);
+        trailers.push({
+          key: v.key,
+          site: (v.site || 'youtube').toLowerCase(),
+          name: v.name || '',
+          type: v.type || 'Trailer',
+          size: v.size || 0,
+          official: !!v.official,
+          tmdb_id: tmdbId,
+          kind,
+        });
+      }
+    } catch (e) {
+      // try next namespace
+    }
+  }
+
+  if (trailers.length === 0) {
+    return send(res, 404, { error: 'no trailers found', id });
+  }
+
+  // Find the best playable trailer (probe each until one resolves).
+  const origin = `${u.protocol}//${u.host}`;
+  let best = null;
+  let bestStream = null;
+  for (const t of trailers) {
+    const resolved = await resolvePlayable(t.key);
+    if (!resolved) continue;
+    const { response } = resolved;
+    const { video, audio } = extractStreams(response.streamingData);
+    if (video || audio) {
+      best = t;
+      bestStream = {
+        key: t.key,
+        client: resolved.client,
+        video: video ? { itag: video.itag, width: video.width, height: video.height, vcodec: video.vcodec } : null,
+        audio: audio ? { itag: audio.itag, acodec: audio.acodec } : null,
+        stream_url: `${origin}/y/${t.key}`,
+        player_url: `${origin}/p/${t.key}`,
+      };
+      break;
+    }
+  }
+
+  const body = JSON.stringify({
+    id,
+    count: trailers.length,
+    best,
+    stream_url: bestStream?.stream_url || null,
+    player_url: bestStream?.player_url || null,
+    stream_info: bestStream,
+    trailers,
+  });
+
+  RESP_CACHE.set(cacheKey, body);
+  return send(res, 200, body);
+}
+
+// GET /p/:key — built-in "just play" player page (dash.js).
+function playerHtml(key) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trailer Player</title>
+<link rel="stylesheet" href="https://dashjs.org/latest/dash.all.min.css">
+<script src="https://dashjs.org/latest/dash.all.min.js"></script>
+<style>
+body{margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh}
+video{max-width:100%;max-height:100vh;width:auto;height:auto}
+</style>
+</head>
+<body>
+<video id="v" controls autoplay muted playsinline></video>
+<script>
+(async function(){
+  var v = document.getElementById('v');
+  var url = location.pathname.replace(/\\/p\\/?/, '/y/') + location.search;
+  try {
+    var player = dashjs.MediaPlayer().create();
+    player.initialize(v, url, true);
+    player.on('error', function(e){ console.error('dash error', e); });
+  } catch(e) {
+    // Fallback: direct video src (works for muxed streams).
+    v.src = url;
+    v.play();
+  }
+})();
+</script>
+</body>
+</html>`;
+}
+
+// --------------------------------------------------------------------------
 // Main request handler
 // --------------------------------------------------------------------------
 async function handleMedia(req, res, u, kind, id, season, episode) {
@@ -451,9 +897,28 @@ const server = http.createServer(async (req, res) => {
     m = p.match(/^\/s\/((?:tt\d+)|\d+)\/(\d+)\/(\d+)\/?$/);
     if (m) return handleMedia(req, res, u, 'series', m[1], Number(m[2]), Number(m[3]));
 
+    // Trailer routes
+    // /t/:id, /t/m/:id, /t/s/:id
+    m = p.match(/^\/t\/(m|s)\/((?:tt\d+)|\d+)\/?$/);
+    if (m) return handleTrailers(req, res, u, m[2], m[1] === 'm' ? 'movie' : 'series');
+
+    m = p.match(/^\/t\/((?:tt\d+)|\d+)\/?$/);
+    if (m) return handleTrailers(req, res, u, m[1], null);
+
+    // /y/:key — DASH MPD manifest
+    m = p.match(/^\/y\/([A-Za-z0-9_-]{11})\/?$/);
+    if (m) return handleManifest(req, res, u, m[1]);
+
+    // /y?u= — segment proxy (YouTube/GoogleVideo only)
+    if (p === '/y') return handleSegment(req, res, u);
+
+    // /p/:key — player page
+    m = p.match(/^\/p\/([A-Za-z0-9_-]{11})\/?$/);
+    if (m) return send(res, 200, playerHtml(m[1]), 'text/html');
+
     return send(res, 404, {
       error: 'not found',
-      usage: 'GET /m/:id  |  GET /s/:id/:season/:episode  |  GET /d?u=URL  |  GET /health',
+      usage: 'GET /m/:id  |  GET /s/:id/:s/:e  |  GET /t/:id  |  GET /y/:key  |  GET /p/:key  |  GET /d?u=URL  |  GET /health',
     });
   } catch (e) {
     console.error('request failed', e);
