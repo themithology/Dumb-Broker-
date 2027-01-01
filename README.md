@@ -13,6 +13,11 @@ code. The only key needed is `TMDB_API_KEY`, which is for TMDB→IMDb id mapping
 |---|---|
 | `GET /m/:id` | Movie subtitles — `:id` is a TMDB id (`550`) **or** an IMDb id (`tt0137523`) |
 | `GET /s/:id/:season/:episode` | Episode subtitles — `:id` is a TMDB id **or** an IMDb id |
+| `GET /t/:id` | Trailer list for a movie/show — resolves YouTube trailer keys from TMDB |
+| `GET /t/m/:id` | Trailer list, movie namespace only |
+| `GET /t/s/:id` | Trailer list, series namespace only |
+| `GET /p/:key` | Raw video player page — YouTube trailer playback via Service Worker |
+| `GET /sw.js` | Service Worker — client-side YouTube InnerTube resolution + media proxy |
 | `GET /health` | Liveness check → `{ "ok": true }` |
 | `GET /d?u=URL` | Generic SSRF-guarded subtitle proxy |
 
@@ -62,6 +67,55 @@ were found before cleaning; `count` is what's returned after.
 - `?langs=en,es` — restrict to these languages (cleaning still applies).
 - `?limit=20` — cap the total number returned.
 - `SUBS_PER_LANG` env var — change the per-language cap (default `5`).
+
+## Trailer System
+
+The server resolves YouTube trailer keys from TMDB and serves a raw `<video>` player
+page. **The server makes zero YouTube calls** — all YouTube interaction (InnerTube API
+resolution + googlevideo media proxy) happens client-side in a Service Worker, using the
+viewer's own IP. This bypasses YouTube's datacenter-IP bot gate entirely.
+
+### How it works
+
+1. **Server** (`GET /t/:id`): Queries TMDB's `/videos` endpoint for YouTube trailer keys.
+   Returns the trailer list with `player_url` and `embed_url` for each.
+2. **Player page** (`GET /p/:key`): Serves an HTML page with a raw `<video>` element and
+   a trailer picker. The page registers a Service Worker.
+3. **Service Worker** (`/sw.js`): The only component that talks to YouTube.
+   - **Resolution** (`/yt-resolve?id=KEY`): 2-hop InnerTube call — ANDROID client gets
+     `visitorData`, then VISIONOS client with that `visitorData` returns the full unlocked
+     format list. Runs in the browser, so the viewer's residential IP is used (never blocked).
+   - **Media proxy** (`/gv?u=URL`): Fetches googlevideo.com bytes with `mode: "no-cors"`
+     (opaque response), piped straight to the `<video>` element. This defeats CORS and keeps
+     the googlevideo session alive.
+4. **Playback**: The `<video>` element plays the proxied stream directly — no embed iframe,
+   no server proxy, no cookies, no API key.
+
+### Trailer response shape
+
+```json
+{
+  "id": "550",
+  "count": 4,
+  "best": { "key": "dfeUzm6KF4g", "name": "20th Anniversary Trailer", "type": "Trailer", "official": true },
+  "player_url": "http://host/p/dfeUzm6KF4g",
+  "stream_info": {
+    "key": "dfeUzm6KF4g",
+    "client": null,
+    "video": null,
+    "audio": null,
+    "stream_url": null,
+    "player_url": "http://host/p/dfeUzm6KF4g",
+    "embed_url": "https://www.youtube-nocookie.com/embed/dfeUzm6KF4g?autoplay=1&rel=0&modestbranding=1"
+  },
+  "trailers": [
+    { "key": "dfeUzm6KF4g", "site": "youtube", "name": "20th Anniversary Trailer", "type": "Trailer", "official": true }
+  ]
+}
+```
+
+The `client` field is always `null` — the server does not call YouTube. The `embed_url`
+is provided as a fallback reference; actual playback uses the raw `<video>` + Service Worker.
 
 ## How it works
 
