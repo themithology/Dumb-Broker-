@@ -967,6 +967,19 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </html>`;
 }
 
+// Run yt-dlp with given args, collect stdout/stderr, resolve with exit code.
+function runYtDlp(args) {
+  return new Promise((resolve) => {
+    const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', (d) => { stdout += d.toString(); });
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    proc.on('close', (code) => resolve({ code, stdout, stderr }));
+    proc.on('error', (e) => resolve({ code: -1, stdout: '', stderr: e.message }));
+  });
+}
+
 // GET /formats/:key — resolve available formats via yt-dlp --list-formats.
 async function handleFormats(req, res, u, key) {
   const cacheKey = `formats:${key}`;
