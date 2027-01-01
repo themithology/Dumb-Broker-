@@ -114,7 +114,7 @@ async function main() {
 
     say('\n[3] GET /formats/:key — yt-dlp format resolution (using ' + realKey + ')');
     r = await fetch(`http://127.0.0.1:${srv.port}/formats/${realKey}`, { signal: AbortSignal.timeout(30000) });
-    const fmtBody = await r.json().catch(() => null);
+    let fmtBody = await r.json().catch(() => null);
     say(`  HTTP ${r.status}`);
     say(`  body: ${JSON.stringify(fmtBody).slice(0, 500)}`);
 
