@@ -188,8 +188,9 @@ jobs:
         run: |
           git config user.name "ci-probe"
           git config user.email "ci@probe.local"
-          git add ptero-sim-logs.txt 2>/dev/null || true
-          git commit -m "pterodactyl-sim: test logs ($(date -u +%Y%m%d%H%M%S))" || echo "no changes"
+          # Force-add and always commit so diagnostics are never stale
+          git add -f ptero-sim-logs.txt 2>/dev/null || true
+          git commit -m "pterodactyl-sim: test logs ($(date -u +%Y%m%d%H%M%S))" --allow-empty || true
           # Push to a separate diagnostics branch to avoid conflicts with the main branch.
           # --force because this branch is a disposable diagnostics branch.
           git push --force origin HEAD:pterodactyl-diag 2>&1 || echo "push failed"
