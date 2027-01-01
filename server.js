@@ -19,7 +19,7 @@
 
 import http from 'node:http';
 import https from 'node:https';
-import { URL } from 'node:url';
+import { URL, fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -1249,7 +1249,7 @@ const server = http.createServer(async (req, res) => {
 
     // /sw.js — service worker (client-side YouTube resolution + media proxy)
     if (p === '/sw.js') {
-      const sw = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
+      const sw = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sw.js'), 'utf8');
       return send(res, 200, sw, 'application/javascript; charset=utf-8');
     }
 
