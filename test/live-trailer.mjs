@@ -54,16 +54,17 @@ async function main() {
   say('# Live trailer streaming test — ' + new Date().toISOString());
   say('');
 
-  const srv = await startServer();
-  say(`[server] started on port ${srv.port}`);
-
   const results = [];
   function record(name, ok, detail) {
     results.push({ name, ok, detail });
     say(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
   }
 
+  let srv = null;
   try {
+    srv = await startServer();
+    say(`[server] started on port ${srv.port}`);
+
     // 1. Get trailer list for a known movie with YouTube trailers.
     say('\n[1] GET /t/550 — resolve trailer from TMDB + InnerTube');
     let r = await fetch(`http://127.0.0.1:${srv.port}/t/550`, { signal: AbortSignal.timeout(30000) });
@@ -148,7 +149,7 @@ async function main() {
     say(`\nERROR: ${e.message}`);
     record('test completed without crash', false, e.message);
   } finally {
-    srv.proc.kill();
+    if (srv) srv.proc.kill();
   }
 
   say('\n' + '='.repeat(50));
@@ -164,85 +165,32 @@ async function main() {
   fs.writeFileSync(path.join(ROOT, 'trailer-live-results.txt'), log.join('\n') + '\n');
   say(`\nResults written to trailer-live-results.txt`);
 
-  // Push diagnostics to a branch via GitHub API so they're accessible.
+  // Push diagnostics to a branch via GitHub Contents API so they're accessible.
   try {
     const token = process.env.GITHUB_TOKEN;
     const repo = process.env.GITHUB_REPOSITORY;
     if (token && repo) {
-      const [owner, repoName] = repo.split('/');
       const content = Buffer.from(log.join('\n')).toString('base64');
       const branch = 'trailer-diagnostics';
-
-      // Get the current ref for the branch (or use empty tree if not exists)
-      const refRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/ref/heads/${branch}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-      });
-
-      let parentSha = null;
-      if (refRes.ok) {
-        const ref = await refRes.json();
-        parentSha = ref.object.sha;
-      }
-
-      // Create a tree with the diagnostics file
-      const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/trees`, {
-        method: 'POST',
+      const res = await fetch(`https://api.github.com/repos/${repo}/contents/trailer-live-results.txt?ref=${branch}`, {
+        method: 'PUT',
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          tree: [{ path: 'trailer-live-results.txt', mode: '100644', type: 'blob', content }],
-          parent: parentSha || undefined,
+          message: `trailer-live diagnostics ${new Date().toISOString()}`,
+          content,
+          branch,
         }),
       });
-      const tree = await treeRes.json();
-      if (tree.sha) {
-        // Create commit
-        const commitRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/commits`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            message: `trailer-live diagnostics ${new Date().toISOString()}`,
-            tree: tree.sha,
-            parents: parentSha ? [parentSha] : [],
-          }),
-        });
-        const commit = await commitRes.json();
-        if (commit.sha) {
-          // Update or create the branch ref
-          if (parentSha) {
-            await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/refs/heads/${branch}`, {
-              method: 'PATCH',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                Accept: 'application/vnd.github+json',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ sha: commit.sha }),
-            });
-          } else {
-            await fetch(`https://api.github.com/repos/${owner}/${repoName}/git/refs`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                Accept: 'application/vnd.github+json',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }),
-            });
-          }
-          say(`\nDiagnostics pushed to branch: ${branch}`);
-        } else {
-          say(`\nCommit creation failed: ${JSON.stringify(commit).slice(0, 200)}`);
-        }
+      if (res.ok) {
+        say(`\nDiagnostics pushed to branch: ${branch}`);
       } else {
-        say(`\nTree creation failed: ${JSON.stringify(tree).slice(0, 200)}`);
+        const errBody = await res.text();
+        say(`\nDiagnostics push failed: HTTP ${res.status} — ${errBody.slice(0, 300)}`);
       }
     }
   } catch (e) {
