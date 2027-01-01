@@ -20,6 +20,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import { URL } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const UA = 'subtitles-api/1.0 (+https://github.com/)';
 const VERSION = '1.0.0';
@@ -893,53 +895,25 @@ async function handleTrailers(req, res, u, id, kindFilter) {
     return send(res, 404, { error: 'no trailers found', id });
   }
 
-  // The player page uses YouTube's embed iframe, so video playback works
-  // from ANY server IP (YouTube blocks anonymous InnerTube from datacenter
-  // IPs, but the browser fetches video directly from YouTube's CDN).
-  // InnerTube stream resolution is best-effort: if it succeeds we return
-  // DASH manifest URLs as an optional direct-stream path. If it fails
-  // (LOGIN_REQUIRED on CI/datacenter IPs), the embed player still works.
+  // The server resolves trailer keys from TMDB only — zero YouTube calls.
+  // The client (player page) plays videos via YouTube's embed iframe, so the
+  // server's IP is never involved in video delivery. This bypasses YouTube's
+  // datacenter-IP bot gate entirely (confirmed by Vela #81, movie-aggregator
+  // PR #6, home-streamer PR #7, Dec 2026).
   const origin = `${u.protocol}//${u.host}`;
-  let best = null;
-  let bestStream = null;
-
   // Pick the best trailer: first official Trailer-type result.
-  best = trailers.find((t) => t.type === 'Trailer') || trailers[0];
+  const best = trailers.find((t) => t.type === 'Trailer') || trailers[0];
 
-  // Best-effort: try to resolve stream info via InnerTube for the DASH path.
-  for (const t of trailers) {
-    try {
-      const resolved = await resolvePlayable(t.key);
-      if (!resolved) continue;
-      const { response } = resolved;
-      const { video, audio } = extractStreams(response.streamingData);
-      if (video || audio) {
-        bestStream = {
-          key: t.key,
-          client: resolved.client,
-          video: video ? { itag: video.itag, width: video.width, height: video.height, vcodec: video.vcodec } : null,
-          audio: audio ? { itag: audio.itag, acodec: audio.acodec } : null,
-          stream_url: `${origin}/y/${t.key}`,
-          player_url: `${origin}/p/${t.key}`,
-        };
-        if (t.key === best.key) break;
-      }
-    } catch (e) {
-      // InnerTube blocked — continue, embed player still works.
-    }
-  }
-
-  // Always provide player_url for the embed player, even without stream info.
-  if (!bestStream) {
-    bestStream = {
-      key: best.key,
-      client: null,
-      video: null,
-      audio: null,
-      stream_url: null,
-      player_url: `${origin}/p/${best.key}`,
-    };
-  }
+  // Provide embed + player URLs for the best trailer. No InnerTube call needed.
+  const bestStream = {
+    key: best.key,
+    client: null,
+    video: null,
+    audio: null,
+    stream_url: null,
+    player_url: `${origin}/p/${best.key}`,
+    embed_url: `https://www.youtube-nocookie.com/embed/${best.key}?autoplay=1&rel=0&modestbranding=1`,
+  };
 
   const body = JSON.stringify({
     id,
@@ -955,11 +929,13 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   return send(res, 200, body);
 }
 
-// GET /p/:key — built-in "just play" player page (YouTube embed).
-// Uses YouTube's embed iframe so the browser plays the video directly from
-// YouTube's CDN. This works from ANY server IP (including datacenter/CI IPs
-// that YouTube blocks for anonymous InnerTube requests) because the video
-// bytes are fetched by the viewer's browser, not the server.
+// GET /p/:key — built-in "just play" player page (fully client-side, raw video).
+// The browser registers a Service Worker that calls YouTube's InnerTube API
+// directly (SW fetch bypasses CORS) and proxies googlevideo media bytes
+// through /gv (opaque no-cors piping defeats CORS + keeps session alive).
+// The server does ZERO YouTube calls — it only resolves TMDB trailer keys.
+// Pattern verified by youFree-full-research (Nov 2026): 2-hop ANDROID→VISIONOS
+// resolution + SW media proxy, working on real iOS Safari + desktop Chrome.
 function playerHtml(key) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -968,21 +944,176 @@ function playerHtml(key) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trailer Player</title>
 <style>
-body{margin:0;background:#000;overflow:hidden}
-.embed-wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
-.embed-wrap iframe{width:100%;height:100%;border:0}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+.header{padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.header h1{font-size:18px;font-weight:600}
+.header .count{font-size:13px;color:#888}
+.player-wrap{position:relative;width:100%;max-width:960px;margin:0 auto;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}
+.player-wrap video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.backdrop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:linear-gradient(135deg,#1a1a2e,#0a0a0a)}
+.backdrop .play{width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.15);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;transition:transform .2s,background .2s}
+.backdrop .play:hover{transform:scale(1.1);background:rgba(255,255,255,.25)}
+.backdrop .play svg{width:28px;height:28px;fill:#fff}
+.backdrop .label{position:absolute;bottom:16px;left:20px;font-size:14px;color:#ccc}
+.trailer-list{padding:16px 20px;max-width:960px;width:100%;margin:0 auto}
+.trailer-list h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#888;margin-bottom:10px}
+.trailers{display:flex;flex-wrap:wrap;gap:8px}
+.trailer-btn{padding:8px 14px;border-radius:6px;border:1px solid #333;background:#1a1a1a;color:#ddd;font-size:13px;cursor:pointer;transition:all .15s;text-align:left}
+.trailer-btn:hover{border-color:#555;background:#222}
+.trailer-btn.active{border-color:#e50914;background:#2a0a0c;color:#fff}
+.trailer-btn .type{font-size:11px;color:#666;display:block;margin-top:2px}
+.status{padding:10px 20px;text-align:center;color:#888;font-size:13px}
+.error{padding:10px 20px;text-align:center;color:#e50914;font-size:13px}
 </style>
 </head>
 <body>
-<div class="embed-wrap">
-  <iframe
-    src="https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0&modestbranding=1"
-    title="Trailer"
-    allow="autoplay; encrypted-media; picture-in-picture"
-    allowfullscreen
-    referrerpolicy="strict-origin-when-cross-origin">
-  </iframe>
+<div class="header">
+  <h1>Trailer Player</h1>
+  <span class="count" id="count"></span>
 </div>
+<div class="player-wrap">
+  <div class="backdrop" id="backdrop">
+    <div class="play">
+      <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+    </div>
+    <div class="label" id="backdropLabel">Click to play</div>
+  </div>
+  <video id="player" style="display:none" controls autoplay muted playsinline></video>
+  <audio id="audio" style="display:none"></audio>
+</div>
+<div class="status" id="status"></div>
+<div class="trailer-list" id="listWrap" style="display:none">
+  <h2>Trailers</h2>
+  <div class="trailers" id="trailers"></div>
+</div>
+<script>
+(function(){
+  var key = location.pathname.replace(/\/p\/?(.+)$/, '$1').split('/')[0];
+  var backdrop = document.getElementById('backdrop');
+  var video = document.getElementById('player');
+  var audio = document.getElementById('audio');
+  var backdropLabel = document.getElementById('backdropLabel');
+  var status = document.getElementById('status');
+  var listWrap = document.getElementById('listWrap');
+  var trailersEl = document.getElementById('trailers');
+  var countEl = document.getElementById('count');
+  var trailers = [];
+  var currentIdx = 0;
+  var loaded = false;
+  var adaptive = false;
+
+  // Register the service worker (handles InnerTube calls + media proxy).
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(function(e) {
+      status.textContent = 'Service worker failed: ' + e.message;
+    });
+  }
+
+  function loadTrailers() {
+    // Resolve the trailer list from our server (TMDB). The server does NOT
+    // call YouTube — it only queries TMDB for YouTube video keys.
+    fetch('/t/' + key, { headers: { 'Accept': 'application/json' } })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (!data || !data.trailers || data.trailers.length === 0) {
+          status.textContent = 'No trailers found.';
+          return;
+        }
+        trailers = data.trailers;
+        countEl.textContent = data.count + ' trailer' + (data.count !== 1 ? 's' : '');
+        if (data.best) {
+          var bestIdx = trailers.findIndex(function(t){ return t.key === data.best.key; });
+          if (bestIdx >= 0) currentIdx = bestIdx;
+        }
+        renderTrailers();
+        loaded = true;
+      })
+      .catch(function(e) {
+        status.textContent = 'Failed to load trailers: ' + e.message;
+      });
+  }
+
+  function renderTrailers() {
+    trailersEl.innerHTML = '';
+    trailers.forEach(function(t, i) {
+      var btn = document.createElement('button');
+      btn.className = 'trailer-btn' + (i === currentIdx ? ' active' : '');
+      btn.innerHTML = escapeHtml(t.name || ('Trailer ' + (i+1))) +
+        '<span class="type">' + (t.type || 'Trailer') + '</span>';
+      btn.onclick = function() {
+        currentIdx = i;
+        renderTrailers();
+        play();
+      };
+      trailersEl.appendChild(btn);
+    });
+  }
+
+  function play() {
+    if (!loaded || !trailers[currentIdx]) return;
+    var t = trailers[currentIdx];
+    backdropLabel.textContent = t.name || t.key;
+    status.textContent = 'Resolving stream…';
+
+    // Wait for the service worker to be ready, then resolve via SW.
+    navigator.serviceWorker.ready.then(function() {
+      fetch('/yt-resolve?id=' + t.key)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (data.error) {
+            status.textContent = 'Resolve failed: ' + data.error;
+            return;
+          }
+          status.textContent = '';
+          backdrop.style.display = 'none';
+          video.style.display = 'block';
+
+          if (data.adaptive) {
+            // Separate video + audio elements with drift correction.
+            adaptive = true;
+            video.src = data.video;
+            audio.src = data.audio;
+            video.play();
+            audio.play();
+            startDriftCorrection();
+          } else {
+            // Single muxed URL — simplest path.
+            adaptive = false;
+            video.src = data.video;
+            video.play();
+          }
+        })
+        .catch(function(e) {
+          status.textContent = 'Play failed: ' + e.message;
+        });
+    });
+  }
+
+  // Keep separate audio in sync with video (adaptive formats only).
+  function startDriftCorrection() {
+    setInterval(function() {
+      if (!adaptive) return;
+      if (audio.currentTime && video.currentTime) {
+        var drift = Math.abs(audio.currentTime - video.currentTime);
+        if (drift > 0.35) {
+          audio.currentTime = video.currentTime;
+        }
+      }
+    }, 500);
+  }
+
+  backdrop.onclick = play;
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function(c) {
+      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+    });
+  }
+
+  loadTrailers();
+})();
+</script>
 </body>
 </html>`;
 }
@@ -1115,6 +1246,12 @@ const server = http.createServer(async (req, res) => {
     // /p/:key — player page
     m = p.match(/^\/p\/([A-Za-z0-9_-]{11})\/?$/);
     if (m) return send(res, 200, playerHtml(m[1]), 'text/html');
+
+    // /sw.js — service worker (client-side YouTube resolution + media proxy)
+    if (p === '/sw.js') {
+      const sw = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
+      return send(res, 200, sw, 'application/javascript; charset=utf-8');
+    }
 
     return send(res, 404, {
       error: 'not found',

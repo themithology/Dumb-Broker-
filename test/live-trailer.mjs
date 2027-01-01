@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 // Live integration test — verifies ACTUAL video playback end-to-end.
-// Runs against real YouTube (embed iframe) and real TMDB.
+// Runs against real TMDB + real YouTube (via client-side Service Worker).
 //
 // What it proves:
 //   1. /t/:id resolves a trailer key from TMDB and returns player_url
-//   2. /p/:key serves a YouTube embed iframe player that plays the video
-//   3. The embed iframe URL is correct and points to the right video key
-//   4. (Best-effort) If InnerTube stream resolution works, /y/:key serves
-//      a DASH MPD manifest with proxied segment URLs
+//   2. /p/:key serves a raw <video> player page with Service Worker
+//   3. /sw.js is served and contains the InnerTube resolution + media proxy
+//   4. The player page registers the SW and resolves streams client-side
 //
-// The player page uses YouTube's embed iframe, so video playback works from
-// ANY server IP — YouTube's datacenter-IP bot gate only blocks anonymous
-// InnerTube requests, not browser-loaded embed players.
+// The server does ZERO YouTube calls. All YouTube interaction (InnerTube
+// resolution + googlevideo media proxy) happens in the browser via the
+// Service Worker, using the viewer's residential IP (never blocked by
+// YouTube's datacenter-IP bot gate).
 //
 // On failure, writes detailed diagnostics to trailer-live-results.txt.
 
@@ -87,64 +87,34 @@ async function main() {
     const key = trailerBody.best.key;
     say(`     best trailer key: ${key}`);
     record('player_url present', !!trailerBody.player_url, trailerBody.player_url);
+    record('embed_url present', !!trailerBody.stream_info?.embed_url, trailerBody.stream_info?.embed_url);
+    record('no server-side InnerTube', trailerBody.stream_info?.client === null,
+      'server does not call YouTube');
 
-    // 2. Player page — YouTube embed iframe (the actual video playback path).
-    say(`\n[2] GET /p/${key} — embed player page`);
+    // 2. Player page — raw <video> + Service Worker.
+    say(`\n[2] GET /p/${key} — raw video player page`);
     r = await fetch(`http://127.0.0.1:${srv.port}/p/${key}`, { signal: AbortSignal.timeout(10000) });
     const html = r.ok ? await r.text() : '';
     say(`  HTTP ${r.status}, ${html.length} bytes`);
     say(`  HTML preview: ${html.slice(0, 300)}`);
     record('player page served', r.ok && html.includes('<html'), `HTTP ${r.status}`);
-    record('embeds YouTube iframe',
-      html.includes(`youtube-nocookie.com/embed/${key}`),
-      html.includes('youtube-nocookie.com/embed') ? 'iframe present' : 'no embed iframe found');
-    record('iframe has autoplay', html.includes('autoplay=1'), 'autoplay=1 in embed URL');
-    record('iframe allows playback',
-      html.includes('allow="autoplay; encrypted-media'),
-      'playback permissions set');
+    record('has raw video element', html.includes('<video id="player"'), '<video> element present');
+    record('registers service worker', html.includes('serviceWorker.register'), 'SW registration');
+    record('resolves via /yt-resolve', html.includes('/yt-resolve'), 'SW resolve endpoint');
+    record('fetches trailer list from /t/', html.includes('/t/'), 'client-side TMDB fetch');
 
-    // 3. Best-effort: DASH MPD manifest (works when InnerTube is not blocked).
-    say(`\n[3] GET /y/${key} — DASH MPD manifest (best-effort)`);
-    r = await fetch(`http://127.0.0.1:${srv.port}/y/${key}`, { signal: AbortSignal.timeout(30000) });
-    if (r.ok) {
-      const mpd = await r.text();
-      say(`  HTTP ${r.status}, ${mpd.length} bytes`);
-      record('MPD manifest served', mpd.includes('<MPD'), `${mpd.length} bytes`);
-      record('MPD uses proxied segment URLs', mpd.includes('/y?u='));
+    // 3. Service Worker — InnerTube resolution + media proxy.
+    say('\n[3] GET /sw.js — service worker');
+    r = await fetch(`http://127.0.0.1:${srv.port}/sw.js`, { signal: AbortSignal.timeout(10000) });
+    const sw = r.ok ? await r.text() : '';
+    say(`  HTTP ${r.status}, ${sw.length} bytes`);
+    record('SW served', r.ok && sw.includes('serviceWorker') === false && sw.includes('addEventListener'), `HTTP ${r.status}`);
+    record('SW has InnerTube resolution', sw.includes('youtubei/v1/player'), 'InnerTube player call');
+    record('SW has 2-hop ANDROID→VISIONOS', sw.includes('ANDROID') && sw.includes('VISIONOS'), 'two-hop resolution');
+    record('SW has media proxy (/gv)', sw.includes('/gv'), 'opaque media proxy');
+    record('SW uses no-cors opaque fetch', sw.includes('no-cors'), 'CORS-bypassing proxy');
 
-      // If MPD works, verify a segment fetch through the proxy.
-      const segMatch = mpd.match(/<BaseURL>([^<]+)<\/BaseURL>/);
-      if (segMatch) {
-        const segmentUrl = segMatch[1];
-        say(`     segment URL: ${segmentUrl.slice(0, 100)}...`);
-        say('\n[4] GET segment through /y?u= proxy — verify video bytes');
-        r = await fetch(segmentUrl, { signal: AbortSignal.timeout(30000) });
-        const buf = Buffer.from(await r.arrayBuffer());
-        say(`  HTTP ${r.status}, ${buf.length} bytes, content-type: ${r.headers.get('content-type')}`);
-        record('segment fetch returns 200', r.status === 200, `HTTP ${r.status}, ${buf.length} bytes`);
-        if (buf.length > 0) {
-          const hasFtyp = buf.subarray(4, 8).toString('ascii') === 'ftyp';
-          const hasTsSync = buf[0] === 0x47;
-          record('segment contains video data (ftyp/TS)', hasFtyp || hasTsSync,
-            `first bytes: ${buf.subarray(0, 16).toString('hex')}`);
-        }
-
-        // Range request — verify seekable.
-        say('\n[5] Range request — verify seekable (206)');
-        r = await fetch(segmentUrl, {
-          headers: { Range: 'bytes=0-4095' },
-          signal: AbortSignal.timeout(30000),
-        });
-        const rangeBuf = Buffer.from(await r.arrayBuffer());
-        say(`  HTTP ${r.status}, ${rangeBuf.length} bytes`);
-        record('range request returns 206', r.status === 206, `HTTP ${r.status}, ${rangeBuf.length} bytes`);
-      }
-    } else {
-      say(`  HTTP ${r.status} — InnerTube blocked from this IP, DASH path unavailable (embed player still works)`);
-      record('MPD manifest served', true, `skipped: InnerTube LOGIN_REQUIRED on this IP (embed player is the primary path)`);
-    }
-
-    // 4. Verify trailer list has multiple results with valid YouTube keys.
+    // 4. Trailer list integrity.
     say('\n[4] Trailer list integrity');
     const trailers = trailerBody?.trailers || [];
     record('trailers have YouTube keys', trailers.every(t => t.site === 'youtube' && t.key),

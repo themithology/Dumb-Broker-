@@ -220,26 +220,23 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   const r = await fetch(`http://127.0.0.1:${srv.port}/p/dQw4w9WgXcQ`);
   assert.equal(r.status, 200);
   const html = await r.text();
-  assert.match(html, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/, 'embeds YouTube iframe');
-  assert.match(html, /iframe/, 'has iframe element');
-  assert.match(html, /autoplay=1/, 'autoplay enabled');
+  assert.match(html, /<video id="player"/, 'has raw video element');
+  assert.match(html, /serviceWorker\.register/, 'registers service worker');
+  assert.match(html, /\/yt-resolve/, 'resolves streams via SW endpoint');
+  assert.match(html, /\/t\//, 'fetches trailer list client-side from /t/');
+  assert.match(html, /trailer-btn/, 'has trailer picker buttons');
 });
 
-test('GET /t/:id returns trailer list with stream + player URLs', async (t) => {
+test('GET /t/:id returns trailer list with player URLs', async (t) => {
   const tmdb = await startMockTmdb();
-  const seg = await startMockGooglevideo();
-  const it = await startMockInnertube(seg.port);
   const env = {
     PORT: '4111',
     TMDB_API_KEY: 'test',
     TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
     UPSTREAM_BASE: 'http://127.0.0.1:1',
-    INNERTUBE_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/player`,
-    VISITOR_ID_BASE_URL: `http://127.0.0.1:${it.port}/youtubei/v1/visitor_id`,
-    WATCH_PAGE_URL: `http://127.0.0.1:${it.port}/watch?v=dQw4w9WgXcQ`,
   };
   const srv = await startServer(env);
-  t.after(() => { srv.proc.kill(); tmdb.server.close(); seg.server.close(); it.server.close(); });
+  t.after(() => { srv.proc.kill(); tmdb.server.close(); });
 
   const r = await fetch(`http://127.0.0.1:${srv.port}/t/550`);
   assert.equal(r.status, 200);
@@ -247,11 +244,10 @@ test('GET /t/:id returns trailer list with stream + player URLs', async (t) => {
   assert.equal(body.count, 2, 'two trailers returned');
   assert.equal(body.best.key, 'dQw4w9WgXcQ', 'best = official trailer');
   assert.equal(body.best.site, 'youtube');
-  assert.ok(body.stream_url.includes('/y/dQw4w9WgXcQ'), 'stream_url points at DASH manifest');
+  assert.equal(body.stream_url, null, 'no server-side stream (client-side SW resolution)');
   assert.ok(body.player_url.includes('/p/dQw4w9WgXcQ'), 'player_url points at player page');
-  assert.equal(body.stream_info.client, 'visionos', 'uses VISIONOS client');
-  assert.equal(body.stream_info.video.itag, 137, 'best video = 1080p itag 137');
-  assert.equal(body.stream_info.audio.itag, 140, 'best audio = itag 140');
+  assert.ok(body.stream_info.embed_url.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'embed_url provided');
+  assert.equal(body.stream_info.client, null, 'no InnerTube client (server does not call YouTube)');
   assert.ok(Array.isArray(body.trailers));
 });
 
