@@ -21,7 +21,7 @@ Provisioning done.
   content-type: application/json; charset=utf-8
 FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
   body: {
-  "error": "ERROR: [youtube] dfeUzm6KF4g: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://git",
+  "error": "ERROR: [youtube] dfeUzm6KF4g: Requested format is not available. Use --list-formats for a list of available formats\n",
   "key": "dfeUzm6KF4g"
 }
 
@@ -58,23 +58,33 @@ FAIL: /stream/dfeUzm6KF4g returned 502 despite wireproxy running
     7. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
-dress for www.youtube.com
-[ytdl] android_vr: extracted 4 format(s) (2679ms, code 0)
+ON parse error: Cannot read properties of null (reading 'formats')
+[wireproxy] 2027/01/01 01:05:39 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:40 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:41 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:43 Resolving address for www.youtube.com
+[ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
+[wireproxy] 2027/01/01 01:05:44 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:46 Resolving address for www.youtube.com
+[ytdl] android_vr: extracted 4 format(s) (2860ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
 [stream] WARP active — skipping embed path, using yt-dlp directly
 [dl] downloading dfeUzm6KF4g via web...
-[wireproxy] 2027/01/01 01:02:42 Resolving address for www.youtube.com
-[dl] dfeUzm6KF4g via web failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://git
+[wireproxy] 2027/01/01 01:05:47 Resolving address for www.youtube.com
+[dl] dfeUzm6KF4g via web failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Requested format is not available. Use --list-formats for a list of available formats
+
 [dl] downloading dfeUzm6KF4g via web_embedded...
-[wireproxy] 2027/01/01 01:02:44 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 01:02:45 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 01:02:46 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 01:02:48 Resolving address for www.youtube.com
-[dl] dfeUzm6KF4g via web_embedded failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://git
+[wireproxy] 2027/01/01 01:05:49 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:51 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:52 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:53 Resolving address for www.youtube.com
+[dl] dfeUzm6KF4g via web_embedded failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Requested format is not available. Use --list-formats for a list of available formats
+
 [dl] downloading dfeUzm6KF4g via default...
-[wireproxy] 2027/01/01 01:02:49 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 01:02:51 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 01:02:52 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 01:02:53 Resolving address for www.youtube.com
-[dl] dfeUzm6KF4g via default failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://git
+[wireproxy] 2027/01/01 01:05:54 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:56 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:57 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 01:05:59 Resolving address for www.youtube.com
+[dl] dfeUzm6KF4g via default failed (code 1): ERROR: [youtube] dfeUzm6KF4g: Requested format is not available. Use --list-formats for a list of available formats
+
 
