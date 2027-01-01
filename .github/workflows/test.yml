@@ -50,10 +50,10 @@ jobs:
         run: |
           git config user.name "ci-probe"
           git config user.email "ci@probe.local"
-          git add trailer-live-results.txt 2>/dev/null || true
-          git commit -m "trailer-live results" --allow-empty || true
+          git add -f trailer-live-results.txt 2>/dev/null || true
+          git commit -m "trailer-live results ($(date -u +%Y%m%d%H%M%S))" --allow-empty || true
           git fetch origin arena/32caeabc-dumb-broker 2>/dev/null || true
-          git rebase origin/arena/32caeabc-dumb-broker 2>/dev/null || true
+          git pull --rebase --no-edit origin arena/32caeabc-dumb-broker 2>/dev/null || true
           git push origin arena/32caeabc-dumb-broker 2>&1 || echo "push skipped"
 
   # Verify the deployment zip builds with files at the zip root.
