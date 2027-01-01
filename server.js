@@ -618,10 +618,10 @@ async function ytdlDownload(key) {
     // Hard socket/download timeouts so yt-dlp can't hang forever on a stalled
     // SOCKS5 connection through WARP. These bound the per-request time.
     '--socket-timeout', '20',
-    // Progressive formats (video+audio in one file) don't need PO tokens.
-    // 18 = 360p mp4, 22 = 720p mp4, 160 = 144p mp4. Try highest first,
-    // fall through to lower. Avoids adaptive format PO-token issues.
-    '-f', '18/22/160/best',
+    // Use "best" format selector — the "web" player client provides adaptive
+    // formats (separate video/audio), not progressive (18/22/160). "best"
+    // adapts to whatever's available regardless of client.
+    '-f', 'best',
     '-o', outPath,
   ];
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
