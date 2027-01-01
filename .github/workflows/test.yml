@@ -47,6 +47,10 @@ jobs:
         env:
           # TMDB key for trailer key resolution.
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          # Signed-in YouTube cookies — required to bypass YouTube's datacenter-IP
+          # bot gate (LOGIN_REQUIRED). Without these, YouTube blocks ALL anonymous
+          # InnerTube clients from GitHub Actions runners.
+          YOUTUBE_COOKIE: ${{ secrets.YOUTUBE_COOKIE }}
         run: node test/live-trailer.mjs
       - name: Create diagnostics Issue from results
         if: always()

@@ -127,6 +127,24 @@ const TV_SAMSUNG_CONTEXT = {
   },
 };
 
+// TV — another yt-dlp default anonymous client. From yt-dlp master.
+const TV_CONTEXT = {
+  client: {
+    clientName: 'TVHTML5',
+    clientVersion: '7.20260707.07.00',
+    userAgent: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)',
+  },
+};
+
+// MWEB — mobile web client. From yt-dlp master.
+const MWEB_CONTEXT = {
+  client: {
+    clientName: 'MWEB',
+    clientVersion: '2.20260708.05.00',
+    userAgent: 'Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)',
+  },
+};
+
 const INNERTUBE_BASE = process.env.INNERTUBE_BASE_URL || 'https://www.youtube.com/youtubei/v1/player';
 const VISITOR_ID_BASE = process.env.VISITOR_ID_BASE_URL || 'https://youtubei.googleapis.com/youtubei/v1/visitor_id';
 const WATCH_PAGE_URL = process.env.WATCH_PAGE_URL || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
@@ -441,6 +459,22 @@ async function handleProxy(req, res, u) {
 // Consent cookies required to avoid LOGIN_REQUIRED on the player endpoint.
 const VISIONOS_CONSENT_COOKIE = 'SOCS=CAI; PREF=hl=en&tz=UTC';
 
+// Optional signed-in YouTube cookies. When set, these are sent with every
+// InnerTube request and bypass YouTube's datacenter-IP bot gate (LOGIN_REQUIRED
+// "Sign in to confirm you're not a bot"). Without cookies, YouTube blocks
+// anonymous requests from datacenter/server IPs on ALL clients.
+// Provide as a semicolon-separated cookie string (e.g. "SID=...; HSID=...; ...").
+// The user can extract these from their browser's Application > Cookies for
+// youtube.com. These are session cookies — they expire.
+const USER_COOKIE = process.env.YOUTUBE_COOKIE || '';
+
+// Build the full cookie header for InnerTube requests.
+function innertubeCookies() {
+  const cookies = [VISIONOS_CONSENT_COOKIE];
+  if (USER_COOKIE) cookies.push(USER_COOKIE);
+  return cookies.join('; ');
+}
+
 // Current signatureTimestamp (Dec 2026). Used if the watch-page scrape fails.
 // This is a global constant that YouTube changes rarely.
 const FALLBACK_SIGNATURE_TIMESTAMP = Number(process.env.SIGNATURE_TIMESTAMP) || 20704;
@@ -467,7 +501,7 @@ async function fetchVisitorDataJson() {
         'User-Agent': CONFIG.VISIONOS_USER_AGENT,
         'X-YouTube-Client-Name': '101',
         'X-YouTube-Client-Version': CONFIG.VISIONOS_CLIENT_VERSION,
-        'Cookie': VISIONOS_CONSENT_COOKIE,
+        'Cookie': innertubeCookies(),
         'Origin': 'https://www.youtube.com',
       },
       body,
@@ -496,7 +530,7 @@ async function fetchWatchContext() {
         'User-Agent': CONFIG.VISIONOS_USER_AGENT,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
-        'Cookie': VISIONOS_CONSENT_COOKIE,
+        'Cookie': innertubeCookies(),
         'Sec-Fetch-Dest': 'document',
         'Sec-Fetch-Mode': 'navigate',
         'Sec-Fetch-Site': 'none',
@@ -544,11 +578,13 @@ async function innertubePlayer(videoId, client = 'visionos') {
     ios: IOS_CONTEXT,
     web_embedded: WEB_EMBEDDED_CONTEXT,
     tv_samsung: TV_SAMSUNG_CONTEXT,
+    tv: TV_CONTEXT,
+    mweb: MWEB_CONTEXT,
   };
   const context = ctxMap[client] || VISIONOS_CONTEXT;
   const clientVersion = context.client.clientVersion;
   const ua = context.client.userAgent;
-  const clientIdMap = { visionos: '101', android: '3', ios: '5', web_embedded: '56', tv_samsung: '7' };
+  const clientIdMap = { visionos: '101', android: '3', ios: '5', web_embedded: '56', tv_samsung: '7', tv: '7', mweb: '2' };
   const clientId = clientIdMap[client] || '101';
 
   // VISIONOS needs visitorData + signatureTimestamp.
@@ -584,7 +620,9 @@ async function innertubePlayer(videoId, client = 'visionos') {
     'Sec-Fetch-Dest': 'empty',
   };
   if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
-  if (client === 'visionos') headers['Cookie'] = VISIONOS_CONSENT_COOKIE;
+  // Send cookies for ALL clients — signed-in cookies bypass the datacenter
+  // IP bot gate (LOGIN_REQUIRED) that YouTube applies to anonymous requests.
+  headers['Cookie'] = innertubeCookies();
 
   const res = await fetch(`${INNERTUBE_BASE}?prettyPrint=false`, {
     method: 'POST',
@@ -678,12 +716,13 @@ async function fetchTrailerKeys(tmdbId, kind) {
 
 // Resolve a YouTube video key to a full player response, trying multiple
 // InnerTube clients. Returns { response, client } or null.
-// Order: VISIONOS → IOS → ANDROID → WEB_EMBEDDED → TV_SAMSUNG.
+// Order: VISIONOS → IOS → ANDROID → WEB_EMBEDDED → TV_SAMSUNG → TV → MWEB.
 // WEB_EMBEDDED is the key fallback for flagged datacenter IPs — it still
 // answers when VISIONOS/IOS/ANDROID return LOGIN_REQUIRED (yt-dlp PR #44,
-// Dec 2026).
+// Dec 2026). Signed-in cookies (YOUTUBE_COOKIE) bypass the bot gate for all
+// clients.
 async function resolvePlayable(videoKey) {
-  const clients = ['visionos', 'ios', 'android', 'web_embedded', 'tv_samsung'];
+  const clients = ['visionos', 'ios', 'android', 'web_embedded', 'tv_samsung', 'tv', 'mweb'];
   for (const client of clients) {
     try {
       const resp = await innertubePlayer(videoKey, client);
@@ -763,6 +802,7 @@ async function handleSegment(req, res, u) {
       'User-Agent': CONFIG.VISIONOS_USER_AGENT,
       'Accept-Encoding': 'identity',
     };
+    if (USER_COOKIE) headers['Cookie'] = innertubeCookies();
     if (range) headers.Range = range;
     const sub = await fetch(t, {
       headers,
