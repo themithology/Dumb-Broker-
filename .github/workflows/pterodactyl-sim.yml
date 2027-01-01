@@ -31,9 +31,9 @@ jobs:
           # Create non-root user like Pterodactyl uses
           RUN useradd -m -s /bin/bash container
 
-          # Install curl + tar (yt-dlp and wgcf need these)
+          # Install curl, tar, unzip (yt-dlp, wgcf, and plugin extraction need these)
           RUN apt-get update -qq && \
-              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip && \
+              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip unzip && \
               rm -rf /var/lib/apt/lists/*
 
           # Set up as the container user
@@ -176,14 +176,11 @@ jobs:
 
       - name: Upload diagnostic report
         if: always()
-        run: |
-          git config user.name "ci-probe"
-          git config user.email "ci@probe.local"
-          git add ptero-sim-logs.txt 2>/dev/null || true
-          git commit -m "pterodactyl-sim: test logs" || echo "no changes"
-          git fetch origin arena/32caeabc-dumb-broker
-          git rebase origin/arena/32caeabc-dumb-broker || true
-          git push origin arena/32caeabc-dumb-broker || true
+        uses: actions/upload-artifact@v4
+        with:
+          name: pterodactyl-sim-logs
+          path: ptero-sim-logs.txt
+          if-no-files-found: ignore
 
       - name: Cleanup
         if: always()
