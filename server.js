@@ -1162,13 +1162,18 @@ async function handleFormats(req, res, u, key) {
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
-  // Build format expression
+  // Build format expression. Use progressive (combined video+audio) MP4
+  // streams — browsers can play these natively. DASH streams (separate
+  // video/audio) cannot be merged when streaming to stdout, producing
+  // a corrupted file that shows a black screen.
+  // YouTube provides progressive MP4 up to 720p (format 22). For higher
+  // qualities, we fall back to the best available progressive stream.
   const q = u.searchParams.get('q');
-  let formatExpr = 'bv*[height<=720]+ba/b[height<=720]';
+  let formatExpr = 'b[ext=mp4][height<=720]/b[height<=720]/b[ext=mp4]/b';
   if (q) {
     const height = parseInt(q, 10);
-    if (height > 0 && height !== 720) {
-      formatExpr = `bv*[height<=${height}]+ba/b[height<=${height}]`;
+    if (height > 0) {
+      formatExpr = `b[ext=mp4][height<=${height}]/b[height<=${height}]/b[ext=mp4]/b`;
     }
   }
 
