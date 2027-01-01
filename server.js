@@ -990,10 +990,7 @@ async function handleFormats(req, res, u, key) {
   const { code, stdout, stderr } = await runYtDlp([
     '--no-warnings',
     '--no-playlist',
-    '--extractor-args', 'youtube:player_client=web,web_safari,web_embedded,mweb',
-    '--list-formats',
-    '--print', '%(height)s|%(vcodec)s|%(acodec)s|%(ext)s|%(bitrate)s|%(format_id)s',
-    '--skip-download',
+    '-J',
     url,
   ]);
 
@@ -1001,17 +998,27 @@ async function handleFormats(req, res, u, key) {
     return send(res, 400, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
   }
 
-  const lines = stdout.trim().split('\n').filter(Boolean);
+  let info;
+  try {
+    info = JSON.parse(stdout);
+  } catch {
+    return send(res, 400, { error: 'failed to parse yt-dlp JSON output', key });
+  }
+
   const formats = [];
-  for (const line of lines) {
-    const parts = line.split('|');
-    if (parts.length < 6) continue;
-    const height = parseInt(parts[0], 10) || 0;
-    const vcodec = parts[1] || '';
-    const acodec = parts[2] || '';
-    const ext = parts[3] || 'mp4';
-    const bitrate = parseInt(parts[4], 10) || 0;
-    const formatId = parts[5] || '';
+  const allFormats = [
+    ...(info.formats || []),
+    ...(info.adaptive_formats || []),
+  ];
+
+  for (const f of allFormats) {
+    const height = f.height || 0;
+    const vcodec = f.vcodec || 'none';
+    const acodec = f.acodec || 'none';
+    const ext = f.ext || 'mp4';
+    const bitrate = f.bitrate || 0;
+    const formatId = f.format_id || '';
+    const fUrl = f.url || '';
 
     let type;
     if (vcodec !== 'none' && acodec !== 'none') type = 'progressive';
@@ -1019,7 +1026,7 @@ async function handleFormats(req, res, u, key) {
     else if (acodec !== 'none') type = 'audio';
     else continue;
 
-    formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type });
+    formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type, url: fUrl });
   }
 
   const body = JSON.stringify({ key, formats });
@@ -1028,27 +1035,26 @@ async function handleFormats(req, res, u, key) {
 }
 
 // GET /stream/:key — stream video via yt-dlp.
+// Uses the exact same args as the proven test-ytdl.js download endpoint.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
-  // Determine format selection args
-  let formatArgs = ['-f', 'b']; // default: best quality
+  // Build format expression — exact same pattern as test-ytdl.js
   const q = u.searchParams.get('q');
-
+  let formatExpr = 'bv*[height<=720]+ba/b[height<=720]';
   if (q) {
     const height = parseInt(q, 10);
-    if (height > 0) {
-      formatArgs = ['-f', `bv*[height<=${height}]+ba/b[height<=${height}]`];
+    if (height > 0 && height !== 720) {
+      formatExpr = `bv*[height<=${height}]+ba/b[height<=${height}]`;
     }
   }
 
   const args = [
     '--no-warnings',
     '--no-playlist',
-    '--extractor-args', 'youtube:player_client=web,web_safari,web_embedded,mweb',
-    ...formatArgs,
+    '-f', formatExpr,
     '-o', '-',  // stdout
     '--force-keyframes-at-cuts',
     url,
