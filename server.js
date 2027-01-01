@@ -613,6 +613,10 @@ async function ytdlDownload(key) {
     '--sleep-requests', '1',
     '--retries', '3',
     '--fragment-retries', '3',
+    // Hard socket/download timeouts so yt-dlp can't hang forever on a stalled
+    // SOCKS5 connection through WARP. These bound the per-request time.
+    '--socket-timeout', '20',
+    '--download-timeout', '30',
     // Progressive formats (video+audio in one file) don't need PO tokens.
     // 18 = 360p mp4, 22 = 720p mp4, 160 = 144p mp4. Try highest first,
     // fall through to lower. Avoids adaptive format PO-token issues.
@@ -1067,11 +1071,19 @@ async function handleStream(req, res, u, key) {
 
   try {
     // 1. Try embed-page extraction + download (URLs may not be IP-bound).
-    let result = await embedDownload(key);
-    if (result.error) {
-      console.error(`[stream] embed download failed for ${key}: ${result.error}`);
-      // 2. Fall back to yt-dlp download.
+    //    Skip when WARP proxy is active — embedDownload fetches YouTube
+    //    directly without the proxy and hangs forever on datacenter IPs.
+    let result;
+    if (CONFIG.WARP_ENABLED && WARP_STARTED) {
+      console.error(`[stream] WARP active — skipping embed path, using yt-dlp directly`);
       result = await ytdlDownload(key);
+    } else {
+      result = await embedDownload(key);
+      if (result.error) {
+        console.error(`[stream] embed download failed for ${key}: ${result.error}`);
+        // 2. Fall back to yt-dlp download.
+        result = await ytdlDownload(key);
+      }
     }
     if (result.error) return send(res, 502, { error: result.error, key });
     const filePath = result.path;
