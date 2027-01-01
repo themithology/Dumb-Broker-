@@ -66,8 +66,10 @@ const CONFIG = {
   BGUTIL_POT_PATH: process.env.BGUTIL_POT_PATH || path.join(__dirname, 'deps', 'bgutil-pot'),
   // URL of the bgutil PO-token sidecar. Auto-started on port 4416.
   POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
-  // yt-dlp extraction timeout (ms)
-  YTDLP_TIMEOUT: Number(process.env.YTDLP_TIMEOUT) || 30000,
+  // yt-dlp extraction/download timeout (ms). Must be longer than the sum
+  // of yt-dlp's --socket-timeout + --download-timeout (20+30=50s), plus
+  // extraction time. 5 minutes gives ample room for a full download.
+  YTDLP_TIMEOUT: Number(process.env.YTDLP_TIMEOUT) || 300000,
   // Path to a Netscape cookies.txt file for yt-dlp (bypasses YouTube
   // bot-check IP blocks on datacenter IPs). Optional — leave empty if
   // not needed.

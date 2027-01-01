@@ -125,7 +125,7 @@ jobs:
             echo "Server logs (last 80 lines):"
             docker logs ptero-test 2>&1 | tail -80
             # Save logs BEFORE exiting so CI commits them
-            docker logs ptero-test 2>&1 > ptero-sim-logs.txt
+            docker logs ptero-test > ptero-sim-logs.txt 2>&1
             exit 1
           fi
 
@@ -158,7 +158,7 @@ jobs:
           fi
 
           # Save logs for debugging
-          docker logs ptero-test 2>&1 > ptero-sim-logs.txt
+          docker logs ptero-test > ptero-sim-logs.txt 2>&1
 
       - name: Upload diagnostic report
         if: always()
