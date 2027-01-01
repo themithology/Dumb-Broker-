@@ -76,7 +76,6 @@ jobs:
           if-no-files-found: warn
 
   # Probe the live deployed server to verify trailer routes are present and working.
-  # Reports results via a GitHub Issue since sandboxed environments can't reach it.
   deploy-check:
     runs-on: ubuntu-latest
     permissions:
@@ -85,37 +84,50 @@ jobs:
       - name: Probe deployed server
         env:
           DEPLOY_URL: https://subss.theogpiratebot.to
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           URL="$DEPLOY_URL"
-          echo "# Deploy server probe — $(date -u +%Y-%m-%dT%H:%M:%SZ)" > /tmp/probe.log
-          echo "" >> /tmp/probe.log
+          LOG="# Deploy server probe — $(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-          echo "## Health" >> /tmp/probe.log
-          HEALTH=$(curl -sk --connect-timeout 10 --max-time 15 "$URL/health" 2>&1 || echo FETCH_FAILED)
-          echo "Response: $(echo "$HEALTH" | head -c 200)" >> /tmp/probe.log
-          echo "" >> /tmp/probe.log
+"
 
-          echo "## GET /t/550" >> /tmp/probe.log
-          TRAILER=$(curl -sk --connect-timeout 10 --max-time 20 "$URL/t/550" 2>&1 || echo FETCH_FAILED)
-          echo "Response: $(echo "$TRAILER" | head -c 500)" >> /tmp/probe.log
-          echo "" >> /tmp/probe.log
+          LOG+="## Health
+"
+          LOG+="Response: $(curl -sk --connect-timeout 10 --max-time 15 "$URL/health" 2>&1 | head -c 200)
 
-          echo "## GET /p/dQw4w9WgXcQ" >> /tmp/probe.log
-          PLAYER=$(curl -sk --connect-timeout 10 --max-time 15 "$URL/p/dQw4w9WgXcQ" 2>&1 || echo FETCH_FAILED)
-          echo "Response: $(echo "$PLAYER" | head -c 300)" >> /tmp/probe.log
-          echo "" >> /tmp/probe.log
+"
 
-          echo "## GET /sw.js" >> /tmp/probe.log
-          SW=$(curl -sk --connect-timeout 10 --max-time 15 "$URL/sw.js" 2>&1 || echo FETCH_FAILED)
-          echo "Response: $(echo "$SW" | head -c 300)" >> /tmp/probe.log
-          echo "" >> /tmp/probe.log
+          LOG+="## GET /t/550
+"
+          LOG+="Response: $(curl -sk --connect-timeout 10 --max-time 20 "$URL/t/550" 2>&1 | head -c 500)
 
-          echo "## GET /m/550 (subtitles — control)" >> /tmp/probe.log
-          SUB=$(curl -sk --connect-timeout 10 --max-time 20 "$URL/m/550" 2>&1 || echo FETCH_FAILED)
-          echo "Response: $(echo "$SUB" | head -c 200)" >> /tmp/probe.log
+"
 
-          gh issue create             --title "[deploy-check] Probe results $(date -u +%Y-%m-%dT%H:%M:%SZ)"             --body "$(cat /tmp/probe.log)"
+          LOG+="## GET /p/dQw4w9WgXcQ
+"
+          LOG+="Response: $(curl -sk --connect-timeout 10 --max-time 15 "$URL/p/dQw4w9WgXcQ" 2>&1 | head -c 300)
+
+"
+
+          LOG+="## GET /sw.js
+"
+          LOG+="Response: $(curl -sk --connect-timeout 10 --max-time 15 "$URL/sw.js" 2>&1 | head -c 300)
+
+"
+
+          LOG+="## GET /m/550 (subtitles — control)
+"
+          LOG+="Response: $(curl -sk --connect-timeout 10 --max-time 20 "$URL/m/550" 2>&1 | head -c 200)
+"
+
+          echo -e "$LOG" > /tmp/probe-results.txt
+          cat /tmp/probe-results.txt
+
+      - name: Create diagnostics Issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create             --title "[deploy-check] Probe results $(date -u +%Y-%m-%dT%H:%M:%SZ)"             --body "$(cat /tmp/probe-results.txt)"
 
   # Verify the deployment zip builds with files at the zip root.
   zip:
