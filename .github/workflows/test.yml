@@ -73,6 +73,7 @@ jobs:
     permissions:
       issues: write
     steps:
+      - uses: actions/checkout@v4
       - name: Probe deployed server
         env:
           DEPLOY_URL: https://subss.theogpiratebot.to
@@ -106,9 +107,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          BODY="$(cat /tmp/probe-results.txt 2>/dev/null)"
+          if [ -z "$BODY" ]; then
+            BODY="No probe results were captured. The probe step may have failed or the server was unreachable."
+          fi
           gh issue create \
             --title "[deploy-check] Probe results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --body "$(cat /tmp/probe-results.txt)"
+            --body "$BODY"
 
   # Verify the deployment zip builds with files at the zip root.
   zip:
