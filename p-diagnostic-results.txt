@@ -59,33 +59,32 @@ Provisioning done.
     7. /p/:id player loads <video> that plays raw MP4 — no quality controls
 
 === /server stderr (last 2000 chars) ===
-quential receiver - started
-DEBUG: 2027/01/01 00:01:10 UDP bind has been updated
-DEBUG: 2027/01/01 00:01:10 Routine: encryption worker 1 - started
-DEBUG: 2027/01/01 00:01:10 Routine: receive incoming v4 - started
-[wireproxy] DEBUG: 2027/01/01 00:01:10 Interface state was Down, requested Up, now Up
-[wireproxy] DEBUG: 2027/01/01 00:01:12 peer(bmXO…fgyo) - Sending handshake initiation
-[wireproxy] DEBUG: 2027/01/01 00:01:12 peer(bmXO…fgyo) - Received handshake response
-[wireproxy] 2027/01/01 00:01:16 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:17 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:18 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:20 Resolving address for www.youtube.com
+7/01/01 00:06:30 peer(bmXO…fgyo) - Routine: sequential receiver - started
+DEBUG: 2027/01/01 00:06:30 peer(bmXO…fgyo) - Routine: sequential sender - started
+DEBUG: 2027/01/01 00:06:30 Routine: receive incoming v4 - started
+[wireproxy] DEBUG: 2027/01/01 00:06:30 Routine: receive incoming v6 - started
+[wireproxy] DEBUG: 2027/01/01 00:06:32 peer(bmXO…fgyo) - Sending handshake initiation
+[wireproxy] DEBUG: 2027/01/01 00:06:32 peer(bmXO…fgyo) - Received handshake response
+[wireproxy] 2027/01/01 00:06:35 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:37 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:38 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:39 Resolving address for www.youtube.com
 [ytdl] web_embedded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:01:21 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:22 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:24 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:25 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:41 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:42 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:43 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:45 Resolving address for www.youtube.com
 [ytdl] tv_downgraded: JSON parse error: Cannot read properties of null (reading 'formats')
-[wireproxy] 2027/01/01 00:01:26 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:28 Resolving address for www.youtube.com
-[ytdl] android_vr: extracted 4 format(s) (2820ms, code 0)
+[wireproxy] 2027/01/01 00:06:46 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:48 Resolving address for www.youtube.com
+[ytdl] android_vr: extracted 4 format(s) (2765ms, code 0)
 [ytdl] android_vr: probe status=206, ok=true
 [stream] embed download failed for dfeUzm6KF4g: embed extraction failed
 [dl] downloading dfeUzm6KF4g via default...
-[wireproxy] 2027/01/01 00:01:29 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:31 Resolving address for www.youtube.com
-[wireproxy] 2027/01/01 00:01:32 Resolving address for manifest.googlevideo.com
-[wireproxy] 2027/01/01 00:01:32 Resolving address for rr2---sn-ojn4v5-5q.googlevideo.com
+[wireproxy] 2027/01/01 00:06:49 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:51 Resolving address for www.youtube.com
+[wireproxy] 2027/01/01 00:06:52 Resolving address for manifest.googlevideo.com
+[wireproxy] 2027/01/01 00:06:52 Resolving address for rr5---sn-p5qs7n6y.googlevideo.com
 [dl] dfeUzm6KF4g downloaded: 1930045B via default
 [stream] embed download failed for dfeUzm6KF4g: embed extraction failed
 
