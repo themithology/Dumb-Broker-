@@ -3,6 +3,9 @@
  * postinstall — downloads the yt-dlp binary for the current platform.
  * Runs automatically on `npm install` (including Pterodactyl's auto-install).
  * No Python, no pip, no manual steps.
+ *
+ * On CI, skips the download — the server auto-downloads on startup and
+ * CI jobs install yt-dlp via pip directly.
  */
 
 import { spawn } from 'node:child_process';
@@ -20,7 +23,6 @@ function getPlatform() {
   const platform = os.platform();
   const arch = os.arch();
 
-  // Map to yt-dlp release naming
   if (platform === 'linux' && arch === 'x64') return { name: 'yt-dlp', os: 'linux', arch: 'x86_64' };
   if (platform === 'linux' && arch === 'arm64') return { name: 'yt-dlp', os: 'linux', arch: 'aarch64' };
   if (platform === 'linux' && arch === 'arm') return { name: 'yt-dlp', os: 'linux', arch: 'armv7l' };
@@ -86,6 +88,12 @@ function download(url, dest, retries = 3) {
 }
 
 async function main() {
+  // Skip on CI — server auto-downloads on startup; CI installs yt-dlp via pip.
+  if (process.env.CI || process.env.GITHUB_ACTIONS) {
+    console.log('[postinstall] CI detected — skipping yt-dlp download (server will auto-download on startup)');
+    process.exit(0);
+  }
+
   const target = getPlatform();
   if (!target) {
     console.log(`[postinstall] Unsupported platform (${os.platform()}/${os.arch()}) — skipping yt-dlp download.`);
@@ -95,7 +103,6 @@ async function main() {
 
   // Check if binary already exists
   if (fs.existsSync(BIN_PATH)) {
-    // Check if it works
     try {
       const result = await new Promise((resolve) => {
         const proc = spawn(BIN_PATH, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
