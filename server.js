@@ -101,10 +101,15 @@ async function downloadYtDlp() {
 }
 
 // Track the download promise so handlers can wait for yt-dlp to be ready.
+// Timeout after 60s — if download hasn't finished, proceed anyway (binary
+// may already exist or be unavailable; don't block requests forever).
 let ytDlpReadyPromise = null;
 function ensureYtDlp() {
   if (!ytDlpReadyPromise) {
-    ytDlpReadyPromise = downloadYtDlp().catch(() => {});
+    ytDlpReadyPromise = Promise.race([
+      downloadYtDlp().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 60000)),
+    ]);
   }
   return ytDlpReadyPromise;
 }
