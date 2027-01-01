@@ -1062,7 +1062,7 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
           label: h.label,
           progressive: true,
           format: 'b[height<=' + h.height + ']',
-          url: prog[0].url,
+          url: '/stream/' + VIDEO_KEY + '?fid=' + prog[0].format_id,
         });
       } else if (vid.length > 0 && audioUrl) {
         // Adaptive — separate video + audio
@@ -1072,7 +1072,7 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
           label: h.label,
           progressive: false,
           format: 'bv*[height<=' + h.height + ']+ba',
-          url: vid[0].url,
+          url: '/stream/' + VIDEO_KEY + '?vfid=' + vid[0].format_id + '&afid=' + audioFid,
         });
       }
     }
@@ -1085,7 +1085,7 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
         label: (best.height || 720) + 'p',
         progressive: best.type === 'progressive',
         format: 'b',
-        url: best.url,
+        url: '/stream/' + VIDEO_KEY + '?fid=' + best.format_id,
       });
     }
   }
@@ -1305,11 +1305,11 @@ async function handleFormats(req, res, u, key) {
   if (cached) return send(res, 200, cached);
 
   const url = `https://www.youtube.com/watch?v=${key}`;
+  // Use -J (dump JSON) to get full format list with all metadata.
   const { code, stdout, stderr } = await runYtDlp([
     '--no-warnings',
     '--no-playlist',
-    '--print', '%(height)s|%(vcodec)s|%(acodec)s|%(ext)s|%(bitrate)s|%(format_id)s',
-    '--list-formats',
+    '-J',
     url,
   ]);
 
@@ -1317,19 +1317,27 @@ async function handleFormats(req, res, u, key) {
     return send(res, 400, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
   }
 
-  // Parse yt-dlp --list-formats output (format_id | ext | resolution | vcodec | acodec | filesize | filesize_approx | bitrate | ...)
-  // Actually --print with --list-formats prints our format string per line
-  const lines = stdout.trim().split('\n').filter(Boolean);
+  let info;
+  try {
+    info = JSON.parse(stdout);
+  } catch {
+    return send(res, 400, { error: 'failed to parse yt-dlp JSON output', key });
+  }
+
   const formats = [];
-  for (const line of lines) {
-    const parts = line.split('|');
-    if (parts.length < 6) continue;
-    const height = parseInt(parts[0], 10) || 0;
-    const vcodec = parts[1] || '';
-    const acodec = parts[2] || '';
-    const ext = parts[3] || 'mp4';
-    const bitrate = parseInt(parts[4], 10) || 0;
-    const formatId = parts[5] || '';
+  const allFormats = [
+    ...(info.formats || []),
+    ...(info.adaptive_formats || []),
+  ];
+
+  for (const f of allFormats) {
+    const height = f.height || 0;
+    const vcodec = f.vcodec || 'none';
+    const acodec = f.acodec || 'none';
+    const ext = f.ext || 'mp4';
+    const bitrate = f.bitrate || 0;
+    const formatId = f.format_id || '';
+    const fUrl = f.url || '';
 
     let type;
     if (vcodec !== 'none' && acodec !== 'none') type = 'progressive';
@@ -1337,7 +1345,10 @@ async function handleFormats(req, res, u, key) {
     else if (acodec !== 'none') type = 'audio';
     else continue;
 
-    formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type });
+    // Skip SABR-only formats (no URL)
+    if (!fUrl && type !== 'audio') continue;
+
+    formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type, url: fUrl });
   }
 
   // Build the stream URLs for each format
@@ -1356,7 +1367,8 @@ async function handleFormats(req, res, u, key) {
 
 // GET /stream/:key — stream video via yt-dlp.
 // Query params:
-//   ?fid=<format_id>  — specific yt-dlp format ID
+//   ?fid=<format_id>  — specific yt-dlp format ID (progressive)
+//   ?vfid=<vid>&afid=<aud> — separate video + audio format IDs (adaptive, muxed)
 //   ?q=<height>       — quality cap (e.g. 720 for max 720p)
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
@@ -1364,9 +1376,14 @@ async function handleStream(req, res, u, key) {
   // Determine format selection args
   let formatArgs = ['-f', 'b']; // default: best quality
   const fid = u.searchParams.get('fid');
+  const vfid = u.searchParams.get('vfid');
+  const afid = u.searchParams.get('afid');
   const q = u.searchParams.get('q');
 
-  if (fid) {
+  if (vfid && afid) {
+    // Adaptive: separate video + audio, yt-dlp will download and mux both
+    formatArgs = ['-f', `${vfid}+${afid}`];
+  } else if (fid) {
     formatArgs = ['-f', fid];
   } else if (q) {
     const height = parseInt(q, 10);
