@@ -91,19 +91,18 @@ async function main() {
     record('no server-side InnerTube', trailerBody.stream_info?.client === null,
       'server does not call YouTube');
 
-    // 2. Player page — raw <video> + Service Worker.
-    say(`\n[2] GET /p/${key} — raw video player page`);
+    // 2. Player page — bare autoplay video, no controls, for iframe.
+    say(`\n[2] GET /p/${key} — bare autoplay video player`);
     r = await fetch(`http://127.0.0.1:${srv.port}/p/${key}`, { signal: AbortSignal.timeout(10000) });
     const html = r.ok ? await r.text() : '';
     say(`  HTTP ${r.status}, ${html.length} bytes`);
     say(`  HTML preview: ${html.slice(0, 300)}`);
     record('player page served', r.ok && html.includes('<html'), `HTTP ${r.status}`);
     record('has raw video element', html.includes('<video id="player"'), '<video> element present');
-    record('fetches quality tiers from /formats/', html.includes('/formats/'), 'yt-dlp format resolution');
-    record('has adaptive quality ladder', html.includes('buildTiersFromFormats'), 'quality tier builder');
-    record('detects connection for starting quality', html.includes('detectStartingTier'), 'network-aware quality selection');
-    record('has ABR buffer monitoring', html.includes('monitorBuffer'), 'adaptive bitrate monitoring');
-    record('supports quality switching', html.includes('switchTier'), 'runtime quality switching');
+    record('no controls attribute', !/<video[^>]*controls/.test(html), 'no UI controls — iframe-ready');
+    record('autoplays muted', html.includes('autoplay muted playsinline'), 'autoplay for iframe');
+    record('covers container', html.includes('object-fit:cover'), '100% cover fit');
+    record('streams via /stream/', html.includes('/stream/'), 'yt-dlp streaming endpoint');
 
     // 3. /formats/:key — yt-dlp format list endpoint.
     say('\n[3] GET /formats/:key — yt-dlp format resolution');
