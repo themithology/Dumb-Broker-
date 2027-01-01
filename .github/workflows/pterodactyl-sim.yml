@@ -32,8 +32,8 @@ jobs:
           RUN useradd -m -s /bin/bash container
 
           # Install curl, tar, unzip (yt-dlp, wgcf, and plugin extraction need these)
-          RUN apt-get update -qq && \
-              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip unzip ffmpeg && \
+          RUN apt-get update -qq && \\
+              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip unzip ffmpeg && \\
               rm -rf /var/lib/apt/lists/*
 
           # Set up as the container user
@@ -52,11 +52,14 @@ jobs:
 
       - name: Run server in Pterodactyl-like container
         run: |
-          # Start the server inside the container as the non-root user.
-          # This is exactly how Pterodactyl runs it.
-          docker rm -f ptero-test 2>/dev/null || true
+          # Use a unique container name per run — prevents stale containers from
+          # a previous run masking this run's logs.
+          CONTAINER_NAME="ptero-test-$(date +%s)"
+          echo "Container name: $CONTAINER_NAME"
+
+          docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
           docker run -d \
-            --name ptero-test \
+            --name "$CONTAINER_NAME" \
             -p 3000:3000 \
             -e YTDLP_PROXY= \
             -e WARP_ENABLED=0 \
@@ -78,7 +81,7 @@ jobs:
           # Wait for provisioning to complete (yt-dlp + WARP)
           echo "Waiting for provisioning (yt-dlp + WARP)..."
           for i in $(seq 1 120); do
-            LOGS=$(docker logs ptero-test 2>&1)
+            LOGS=$(docker logs "$CONTAINER_NAME" 2>&1)
             if echo "$LOGS" | grep -q "yt-dlp ready"; then
               if echo "$LOGS" | grep -q "WARP disabled"; then
                 echo "Provisioning complete after ${i}s (WARP disabled)"
@@ -98,21 +101,11 @@ jobs:
 
           # Show server logs
           echo "=== Server logs ==="
-          docker logs ptero-test 2>&1
-
-          # Check: is wireproxy running?
-          echo "=== Checking wireproxy ==="
-          docker exec ptero-test bash -c 'curl -x socks5://127.0.0.1:40000 --max-time 5 -s https://1.1.1.1 2>&1 | head -c 100' 2>&1
-          echo ""
+          docker logs "$CONTAINER_NAME" 2>&1
 
           # Check: is yt-dlp working?
           echo "=== Checking yt-dlp ==="
-          docker exec ptero-test bash -c '/home/container/deps/yt-dlp --version' 2>&1
-          echo ""
-
-          # Check: does wgcf-profile.conf / wgcf.conf exist?
-          echo "=== Checking WARP config ==="
-          docker exec ptero-test bash -c 'ls -la /home/container/deps/warp/' 2>&1
+          docker exec "$CONTAINER_NAME" bash -c '/home/container/deps/yt-dlp --version' 2>&1
           echo ""
 
           # Test streaming — FAIL if video doesn't play
@@ -134,27 +127,28 @@ jobs:
 
           # Direct yt-dlp test inside container — bypasses server, tests raw yt-dlp
           echo "=== Direct yt-dlp download test ==="
-          timeout 90 docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-cache --impersonate chrome --sleep-requests 1 --socket-timeout 15 --ffmpeg-location /home/container/deps/ffmpeg  --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" --extractor-args "youtube:player_client=tv_downgraded,android_vr,mweb,web_embedded,web" --merge-output-format mp4 -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -20' 2>&1
+          timeout 90 docker exec "$CONTAINER_NAME" bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-cache --impersonate chrome --sleep-requests 1 --socket-timeout 15 --ffmpeg-location /home/container/deps/ffmpeg  --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" --extractor-args "youtube:player_client=tv_downgraded,android_vr,mweb,web_embedded,web" --merge-output-format mp4 -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -20' 2>&1
           echo ""
           echo "=== yt-dlp test result ==="
-          docker exec ptero-test bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
+          docker exec "$CONTAINER_NAME" bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
 
           if [ "$STREAM_STATUS" = "200" ] && [ "$STREAM_SIZE" -gt 1000 ]; then
             echo "✓ VIDEO STREAMING VERIFIED — /stream/:key returns 200 with real video data"
           else
             echo "✗ VIDEO STREAMING FAILED — status $STREAM_STATUS, size $STREAM_SIZE"
-            echo "Server logs (last 80 lines):"
-            docker logs ptero-test 2>&1 | tail -80
             # Save logs + streaming results BEFORE exiting so CI commits them
             {
               echo "=== STREAMING TEST ==="
               echo "status: $STREAM_STATUS, size: $STREAM_SIZE, type: $STREAM_TYPE"
+              echo "=== RESPONSE BODY ==="
+              cat /tmp/stream-test.mp4 2>/dev/null | head -c 2000
+              echo ""
               echo "=== DIRECT YT-DLP TEST ==="
-              timeout 90 docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-cache --impersonate chrome --sleep-requests 1 --socket-timeout 15 --ffmpeg-location /home/container/deps/ffmpeg  --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" --extractor-args "youtube:player_client=tv_downgraded,android_vr,mweb,web_embedded,web" --merge-output-format mp4 -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -30' 2>&1 || echo "(direct yt-dlp test timed out or failed)"
+              timeout 90 docker exec "$CONTAINER_NAME" bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-cache --impersonate chrome --sleep-requests 1 --socket-timeout 15 --ffmpeg-location /home/container/deps/ffmpeg  --extractor-args "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" --extractor-args "youtube:player_client=tv_downgraded,android_vr,mweb,web_embedded,web" --merge-output-format mp4 -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -30' 2>&1 || echo "(direct yt-dlp test timed out or failed)"
               echo "=== YT-DLP RESULT ==="
-              docker exec ptero-test bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
+              docker exec "$CONTAINER_NAME" bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
               echo "=== SERVER LOGS ==="
-              docker logs ptero-test 2>&1
+              docker logs "$CONTAINER_NAME" 2>&1
             } > ptero-sim-logs.txt 2>&1
             exit 1
           fi
@@ -173,6 +167,12 @@ jobs:
             echo "✓ RANGE REQUEST VERIFIED — 206 with $RANGE_SIZE bytes (seekable video)"
           else
             echo "✗ RANGE REQUEST FAILED — status $RANGE_STATUS, size $RANGE_SIZE"
+            {
+              echo "=== RANGE REQUEST TEST ==="
+              echo "status: $RANGE_STATUS, size: $RANGE_SIZE"
+              echo "=== SERVER LOGS ==="
+              docker logs "$CONTAINER_NAME" 2>&1
+            } > ptero-sim-logs.txt 2>&1
             exit 1
           fi
 
@@ -184,10 +184,17 @@ jobs:
             echo "✓ Valid MP4 file — video will play in browser"
           else
             echo "✗ Not a valid MP4 file"
+            {
+              echo "=== MP4 VERIFICATION FAILED ==="
+              echo "header: $FILE_MAGIC"
+              echo "=== SERVER LOGS ==="
+              docker logs "$CONTAINER_NAME" 2>&1
+            } > ptero-sim-logs.txt 2>&1
             exit 1
           fi
 
-          # (Log capture moved to "Upload diagnostic report" step — it always runs)
+          # Save success logs
+          docker logs "$CONTAINER_NAME" 2>&1 > ptero-sim-logs.txt
 
       - name: Upload diagnostic report
         if: always()
@@ -196,8 +203,13 @@ jobs:
           # ptero-sim-logs.txt, preserve them. Only capture docker logs if the
           # file is missing or empty (e.g. the step failed before writing).
           if [ ! -s ptero-sim-logs.txt ]; then
-            rm -f ptero-sim-logs.txt
-            docker logs ptero-test > ptero-sim-logs.txt 2>&1 || echo "(docker logs failed — container may have exited)" >> ptero-sim-logs.txt
+            # Try to find the container (unique name per run)
+            CONTAINER=$(docker ps -a --filter "name=ptero-test-" --format "{{.Names}}" | head -1)
+            if [ -n "$CONTAINER" ]; then
+              docker logs "$CONTAINER" > ptero-sim-logs.txt 2>&1 || echo "(docker logs failed — container may have exited)" >> ptero-sim-logs.txt
+            else
+              echo "(no container found for log capture)" > ptero-sim-logs.txt
+            fi
           fi
 
           git config user.name "ci-probe"
@@ -211,4 +223,8 @@ jobs:
 
       - name: Cleanup
         if: always()
-        run: docker rm -f ptero-test 2>/dev/null || true
+        run: |
+          # Remove any test containers (unique names from this run)
+          for c in $(docker ps -a --filter "name=ptero-test-" --format "{{.Names}}"); do
+            docker rm -f "$c" 2>/dev/null || true
+          done
