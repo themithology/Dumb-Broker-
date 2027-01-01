@@ -181,7 +181,6 @@ async function main() {
         body: JSON.stringify({
           title: `[trailer-live] Test results ${new Date().toISOString()}`,
           body: resultsSummary,
-          labels: ['trailer-diagnostics'],
         }),
       });
       if (issueRes.ok) {
