@@ -627,6 +627,12 @@ async function ytdlDownload(key) {
   if (existsSync(pluginDir)) {
     args.push('--plugin-dirs', pluginDir);
   }
+  // POT provider: bgutil-pot sidecar URL for PO-token generation.
+  // Must match runYtDlp() — without this, yt-dlp can't get PO tokens
+  // and YouTube blocks extraction on datacenter IPs even through WARP.
+  if (CONFIG.POT_PROVIDER_URL) {
+    args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${CONFIG.POT_PROVIDER_URL}`);
+  }
   // WARP / proxy: route through Cloudflare WARP (SOCKS5) to get a
   // Cloudflare IP. YouTube doesn't block Cloudflare IPs. The download
   // MUST use the same proxy that extraction used — URLs are IP-bound.
