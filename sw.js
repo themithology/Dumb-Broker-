@@ -196,13 +196,19 @@ self.addEventListener('fetch', (event) => {
           'Range': clampedRange,
         },
       }).then((upstream) => {
-        // Opaque response — pipe bytes straight through.
-        // The media element re-requests the next window when this one runs out.
-        return new Response(upstream.body, {
-          status: upstream.status,
-          statusText: upstream.statusText,
-          headers: upstream.headers,
-        });
+        // Opaque response (status 0, no readable headers) — but body IS readable.
+        // Create a proper Response with status 200/206 so hls.js and <video> can use it.
+        const isRange = !!rangeHeader;
+        const headers = {
+          'Content-Type': 'video/mp4',
+          'Accept-Ranges': 'bytes',
+          'Access-Control-Allow-Origin': '*',
+        };
+        if (isRange) {
+          headers['Content-Range'] = 'bytes ' + start + '-' + winEnd + '/' + (start + winEnd + 1);
+          return new Response(upstream.body, { status: 206, statusText: 'Partial Content', headers });
+        }
+        return new Response(upstream.body, { status: 200, statusText: 'OK', headers });
       }).catch((e) => {
         return new Response(`Proxy error: ${e.message}`, { status: 502 });
       })

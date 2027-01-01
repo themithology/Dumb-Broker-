@@ -1083,9 +1083,10 @@ async function handleTrailers(req, res, u, id, kindFilter) {
 
 // GET /p/:key — bare trailer player for iframe embedding.
 // No controls, no buttons, no UI. <video> autoplays, muted, object-fit:cover.
-// Playback uses the service worker (/sw.js) which resolves YouTube streams
-// via InnerTube (ANDROID→VISIONOS 2-hop) using the browser's residential IP,
-// and plays via HLS (hls.js) or DASH through the /gv proxy.
+// Primary: server-side yt-dlp spawn streaming progressive MP4 (format 18/22)
+// directly to the browser. These are combined audio+video MP4 streams that
+// browsers play natively — no ffmpeg merge, no DASH corruption.
+// Fallback: service worker (/sw.js) resolves HLS/DASH via InnerTube.
 function playerHtml(key) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1103,27 +1104,9 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 <video id="player" autoplay muted playsinline loop></video>
 <script src="/hls.min.js"></script>
 <script>
-(function(){
+(async function(){
   var key = location.pathname.replace(/\/p\/?(.+)$/, '$1').split('/')[0];
   var v = document.getElementById('player');
-  // Register the service worker (resolves YouTube streams client-side).
-  if ('serviceWorker' in navigator) {
-    try { await navigator.serviceWorker.register('/sw.js'); } catch(e) { console.log('[player] SW reg failed:', e.message); }
-  }
-
-  // Wait for SW to be ready before resolving.
-  async function waitForSW() {
-    for (var i = 0; i < 30; i++) {
-      if (navigator.serviceWorker && navigator.serviceWorker.controller) return;
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return;
-  }
-  await waitForSW();
-
-  // Resolve stream URLs via the service worker's /yt-resolve endpoint.
-  var resp = await fetch('/yt-resolve?id=' + encodeURIComponent(key));
-  var data = await resp.json();
 
   function play(src) {
     v.src = src;
@@ -1131,40 +1114,53 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
     v.play().catch(function(e){ console.log('[player] autoplay blocked:', e.message); });
   }
 
-  // Primary: HLS manifest via hls.js (plays without PO token).
-  if (data.hls && window.Hls && window.Hls.isSupported()) {
-    var hls = new window.Hls({ maxBufferLength: 30 });
-    hls.loadSource(data.hls);
-    hls.attachMedia(v);
-    hls.on(window.Hls.Events.ERROR, function(evt, data) {
-      if (data.fatal) { console.log('[player] HLS fatal:', data.type, data.details); hls.destroy(); tryFallback(); }
-    });
-    return;
-  }
+  // Primary: server-side yt-dlp streaming progressive MP4 (format 18/22).
+  // Combined audio+video, browser plays natively, no merge needed.
+  play('/stream/' + key + '?q=720');
 
-  // Fallback: DASH progressive URL (single file with audio+video).
-  if (data.video) {
-    play(data.video);
-    return;
-  }
+  // If primary stream errors, fall back to service worker.
+  v.addEventListener('error', function() {
+    console.log('[player] /stream/ failed, trying service worker fallback');
+    swFallback();
+  }, { once: true });
 
-  // Last resort: try loading HLS directly if browser supports it natively.
-  if (data.hls && v.canPlayType('application/vnd.apple.mpegurl')) {
-    play(data.hls);
-    return;
-  }
+  async function swFallback() {
+    if (!('serviceWorker' in navigator)) {
+      console.log('[player] No service worker support, giving up');
+      return;
+    }
+    try { await navigator.serviceWorker.register('/sw.js'); } catch(e) { console.log('[player] SW reg failed:', e.message); return; }
 
-  function tryFallback() {
-    if (data.video) play(data.video);
-    else console.log('[player] No playable stream available');
+    for (var i = 0; i < 30; i++) {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+
+    var resp = await fetch('/yt-resolve?id=' + encodeURIComponent(key));
+    var data = await resp.json();
+
+    // Try HLS via hls.js first.
+    if (data.hls && window.Hls && window.Hls.isSupported()) {
+      var hls = new window.Hls({ maxBufferLength: 30 });
+      hls.loadSource(data.hls);
+      hls.attachMedia(v);
+      hls.on(window.Hls.Events.ERROR, function(evt, d) {
+        if (d.fatal) { console.log('[player] HLS fatal:', d.type); hls.destroy(); playDash(); }
+      });
+      return;
+    }
+    playDash();
+    function playDash() {
+      if (data.video) play(data.video);
+      else if (data.hls && v.canPlayType('application/vnd.apple.mpegurl')) play(data.hls);
+      else console.log('[player] No playable stream available');
+    }
   }
-  tryFallback();
 })();
 </script>
 </body>
 </html>`;
 }
-
 // GET /formats/:key — resolve available formats via @resync-tv/yt-dlp.
 async function handleFormats(req, res, u, key) {
   const cacheKey = `formats:${key}`;
@@ -1209,37 +1205,55 @@ async function handleFormats(req, res, u, key) {
   }
 }
 
-// GET /stream/:key — stream video via @resync-tv/yt-dlp.
+// GET /stream/:key — stream video via yt-dlp spawn.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
+//
+// Uses spawn directly with progressive format IDs (18=360p, 22=720p).
+// These are combined audio+video MP4 streams — browsers play them natively
+// without ffmpeg. DASH formats (bv*+ba) cannot be merged when streaming to
+// stdout, producing a corrupted file (audio only, black screen).
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
-  // Build format expression. Use progressive (combined video+audio) MP4
-  // streams — browsers can play these natively. DASH streams (separate
-  // video/audio) cannot be merged when streaming to stdout, producing
-  // a corrupted file that shows a black screen.
-  // YouTube provides progressive MP4 up to 720p (format 22). For higher
-  // qualities, we fall back to the best available progressive stream.
+  // Build format expression with explicit progressive format IDs.
+  // 22 = 720p MP4 (avc1+aac), 18 = 360p MP4 (avc1+aac). Both are
+  // combined audio+video — browser-playable without merging.
+  // Fallback chain: 22 → 18 → best mp4 progressive → best.
   const q = u.searchParams.get('q');
-  let formatExpr = 'b[ext=mp4][height<=720]/b[height<=720]/b[ext=mp4]/b';
-  if (q) {
-    const height = parseInt(q, 10);
-    if (height > 0) {
-      formatExpr = `b[ext=mp4][height<=${height}]/b[height<=${height}]/b[ext=mp4]/b`;
-    }
+  const height = q ? parseInt(q, 10) : 720;
+  let formatExpr;
+  if (height >= 720) {
+    formatExpr = '22/18/b[ext=mp4]/b';
+  } else if (height >= 480) {
+    formatExpr = '18/b[ext=mp4]/b';
+  } else {
+    formatExpr = '18/b[ext=mp4]/b';
   }
 
   try {
     await ensureYtDlp();
-    // Resolve the video info with the desired format
-    const info = await getInfo(url, ['-f', formatExpr, '--no-playlist', '--js-runtimes', 'node']);
 
-    // Stream the download to stdout (destination "-")
-    const proc = downloadFromInfo(info, '-');
+    // Spawn yt-dlp directly with -o - (stdout) and the progressive format.
+    const { spawn } = await import('node:child_process');
+    const binPath = path.join(_binDir, 'yt-dlp');
+    const proc = spawn(binPath, [
+      '-f', formatExpr,
+      '-o', '-',
+      '--no-playlist',
+      '--js-runtimes', 'node',
+      '--no-warnings',
+      url,
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
-    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    let started = false;
+
+    proc.stderr.on('data', (d) => {
+      stderr += d.toString();
+      // yt-dlp writes progress to stderr — detect when video data starts.
+      if (!started && /download.*\d+%/.test(stderr)) started = true;
+    });
 
     proc.stdout.on('data', (chunk) => {
       if (!res.headersSent) {
@@ -1254,7 +1268,7 @@ async function handleStream(req, res, u, key) {
 
     proc.on('close', (code) => {
       if (code !== 0 && !res.headersSent) {
-        send(res, 500, { error: stderr.trim() || `yt-dlp exit ${code}`, key });
+        send(res, 500, { error: stderr.trim().slice(-500) || `yt-dlp exit ${code}`, key });
       } else {
         res.end();
       }
@@ -1266,6 +1280,11 @@ async function handleStream(req, res, u, key) {
       } else {
         res.end();
       }
+    });
+
+    // If the client disconnects, kill the yt-dlp process.
+    req.on('close', () => {
+      if (!proc.killed) proc.kill('SIGKILL');
     });
   } catch (e) {
     return send(res, 500, { error: e.message || 'yt-dlp error', key });
