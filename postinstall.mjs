@@ -31,31 +31,57 @@ function getPlatform() {
   return null;
 }
 
-function download(url, dest) {
+function download(url, dest, retries = 3) {
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
-    const request = https.get(url, (response) => {
-      if (response.statusCode === 302 || response.statusCode === 301) {
-        // Follow redirect
+    const attempt = (left) => {
+      const file = fs.createWriteStream(dest);
+      const request = https.get(url, { timeout: 30000 }, (response) => {
+        if (response.statusCode === 302 || response.statusCode === 301) {
+          file.close();
+          fs.unlinkSync(dest);
+          const redirect = response.headers.location;
+          if (left > 0) {
+            download(redirect, dest, left - 1).then(resolve).catch((e) => {
+              if (left <= 0) reject(e);
+              else setTimeout(() => attempt(left - 1), 2000);
+            });
+          } else {
+            reject(new Error('Too many redirects'));
+          }
+          return;
+        }
+        if (response.statusCode !== 200) {
+          file.close();
+          fs.unlinkSync(dest);
+          if (left > 0) {
+            setTimeout(() => attempt(left - 1), 2000);
+          } else {
+            reject(new Error(`HTTP ${response.statusCode}`));
+          }
+          return;
+        }
+        response.pipe(file);
+        file.on('finish', () => file.close(() => resolve()));
+      });
+      request.on('error', (e) => {
         file.close();
         fs.unlinkSync(dest);
-        download(response.headers.location, dest).then(resolve).catch(reject);
-        return;
-      }
-      if (response.statusCode !== 200) {
-        file.close();
-        fs.unlinkSync(dest);
-        reject(new Error(`HTTP ${response.statusCode}`));
-        return;
-      }
-      response.pipe(file);
-      file.on('finish', () => file.close(() => resolve()));
-    });
-    request.on('error', reject);
-    file.on('error', (err) => {
-      fs.unlinkSync(dest);
-      reject(err);
-    });
+        if (left > 0) {
+          setTimeout(() => attempt(left - 1), 2000);
+        } else {
+          reject(e);
+        }
+      });
+      request.on('timeout', () => {
+        request.destroy();
+        if (left > 0) {
+          setTimeout(() => attempt(left - 1), 2000);
+        } else {
+          reject(new Error('Request timeout'));
+        }
+      });
+    };
+    attempt(retries);
   });
 }
 

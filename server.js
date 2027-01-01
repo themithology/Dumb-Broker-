@@ -36,6 +36,71 @@ if (!process.env.PATH.includes(_binDir)) {
 }
 
 // --------------------------------------------------------------------------
+// Auto-download yt-dlp binary on startup if missing
+// (works regardless of whether npm postinstall ran)
+// --------------------------------------------------------------------------
+async function downloadYtDlp() {
+  const { platform, arch } = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+
+  let name;
+  if (platform() === 'linux' && (arch() === 'x64' || arch() === 'arm64' || arch() === 'arm')) name = 'yt-dlp';
+  else if (platform() === 'darwin' && (arch() === 'x64' || arch() === 'arm64')) name = 'yt-dlp';
+  else if (platform() === 'win32' && arch() === 'x64') name = 'yt-dlp.exe';
+  else { console.log('[yt-dlp] Unsupported platform, skipping auto-download'); return; }
+
+  const binPath = path.join(_binDir, name);
+
+  // Check if already works
+  const check = spawnSync(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  if (check.status === 0) {
+    const ver = (check.stdout || '').toString().trim();
+    console.log(`[yt-dlp] Binary found (v${ver})`);
+    return;
+  }
+
+  console.log(`[yt-dlp] Binary missing, downloading for ${platform()}/${arch()}...`);
+  const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
+
+  const download = (retries = 3) => {
+    const file = fs.createWriteStream(binPath);
+    const req = https.get(url, { timeout: 30000 }, (res) => {
+      if (res.statusCode === 302 || res.statusCode === 301) {
+        file.close();
+        fs.unlinkSync(binPath);
+        return download(retries - 1);
+      }
+      if (res.statusCode !== 200) {
+        file.close();
+        fs.unlinkSync(binPath);
+        if (retries > 0) setTimeout(() => download(retries - 1), 2000);
+        else { console.error('[yt-dlp] Download failed: HTTP ' + res.statusCode); }
+        return;
+      }
+      res.pipe(file);
+      file.on('finish', () => file.close(() => {
+        fs.chmodSync(binPath, 0o755);
+        console.log(`[yt-dlp] Binary installed at ${binPath}`);
+      }));
+    });
+    req.on('error', () => {
+      file.close();
+      try { fs.unlinkSync(binPath); } catch {}
+      if (retries > 0) setTimeout(() => download(retries - 1), 2000);
+      else { console.error('[yt-dlp] Download failed'); }
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      if (retries > 0) setTimeout(() => download(retries - 1), 2000);
+      else { console.error('[yt-dlp] Download timeout'); }
+    });
+  };
+
+  fs.mkdirSync(_binDir, { recursive: true });
+  download();
+}
+
+// --------------------------------------------------------------------------
 // Config (all from environment; nothing deployment-specific is hardcoded)
 // --------------------------------------------------------------------------
 const CONFIG = {
@@ -1275,6 +1340,9 @@ const server = http.createServer(async (req, res) => {
     return send(res, 500, { error: 'internal error' });
   }
 });
+
+// Download yt-dlp binary in the background if missing, start server immediately.
+downloadYtDlp(); // fire-and-forget — server starts without waiting
 
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   console.log(`subtitles-api listening on ${CONFIG.HOST}:${CONFIG.PORT}`);
