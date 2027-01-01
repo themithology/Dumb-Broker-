@@ -115,6 +115,80 @@ jobs:
             --title "[deploy-check] Probe results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --body "$BODY"
 
+  # Test yt-dlp downloads on a real GitHub runner (has internet access).
+  ytdl-test:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install yt-dlp
+        run: pip install --break-system-packages yt-dlp
+      - name: Verify yt-dlp
+        run: yt-dlp --version
+      - name: Start yt-dlp test endpoint
+        run: node test-ytdl.js &
+        shell: bash
+      - name: Wait for endpoint
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sf http://127.0.0.1:4500/health >/dev/null 2>&1; then
+              echo "Endpoint is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Endpoint did not start"
+          exit 1
+      - name: Test /info endpoint (resolve video metadata)
+        run: |
+          {
+            echo "# yt-dlp test — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo ""
+            echo "## yt-dlp version"
+            yt-dlp --version
+            echo ""
+            echo "## GET /health"
+            curl -s --max-time 10 "http://127.0.0.1:4500/health" 2>&1
+            echo ""
+            echo ""
+            echo "## GET /info?url=https://youtu.be/dQw4w9WgXcQ"
+            curl -s --max-time 45 "http://127.0.0.1:4500/info?url=https://youtu.be/dQw4w9WgXcQ" 2>&1
+            echo ""
+          } > /tmp/ytdl-info-results.txt
+          cat /tmp/ytdl-info-results.txt
+      - name: Test /download endpoint (stream video bytes)
+        run: |
+          {
+            echo ""
+            echo "## GET /download?url=https://youtu.be/dQw4w9WgXcQ"
+            echo "Streaming first 50KB of video to verify download works..."
+            HTTP_CODE=$(curl -s -o /tmp/ytdl-video.bin -w "%{http_code}" --max-time 60 -r 0-51199 "http://127.0.0.1:4500/download?url=https://youtu.be/dQw4w9WgXcQ" 2>&1)
+            echo "HTTP status: $HTTP_CODE"
+            echo "Bytes received: $(wc -c < /tmp/ytdl-video.bin 2>/dev/null || echo 0)"
+            if [ -f /tmp/ytdl-video.bin ] && [ $(wc -c < /tmp/ytdl-video.bin) -gt 1000 ]; then
+              echo "Download PASSED — got $(wc -c < /tmp/ytdl-video.bin) bytes of video data"
+            else
+              echo "Download FAILED — no video data received"
+            fi
+          } > /tmp/ytdl-download-results.txt
+          cat /tmp/ytdl-download-results.txt
+      - name: Create diagnostics Issue from results
+        if: always()
+        run: |
+          BODY=$(cat /tmp/ytdl-info-results.txt /tmp/ytdl-download-results.txt 2>/dev/null)
+          if [ -z "$BODY" ]; then
+            BODY="No results were captured. The test crashed before completing."
+          fi
+          gh issue create \
+            --title "[ytdl-test] Results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --body "$BODY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   # Verify the deployment zip builds with files at the zip root.
   zip:
     runs-on: ubuntu-latest
