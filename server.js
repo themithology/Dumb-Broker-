@@ -614,7 +614,10 @@ async function ytdlDownload(key) {
   const outPath = path.join(DOWNLOAD_DIR, `${key}.mp4`);
   const url = `https://www.youtube.com/watch?v=${key}`;
   const args = ['--no-playlist', '--no-warnings', '--no-cache', '--no-part',
-    '--impersonate', 'chrome',
+    // JS runtime for n-challenge — the standalone binary needs this to
+    // solve YouTube's JavaScript challenge, which some adaptive clients
+    // require for format extraction.
+    '--js-runtimes', 'node',
     '--sleep-requests', '1',
     '--retries', '3',
     '--fragment-retries', '3',
