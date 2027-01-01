@@ -994,11 +994,21 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   var adaptive = false;
   var playing = false;
 
-  // Register the service worker (handles InnerTube calls + media proxy).
+  // Visible error log for debugging.
+  function log(msg) {
+    console.log('[player]', msg);
+    status.textContent = msg;
+  }
+
+  // Register the service worker (handles InnerTube calls only).
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(function(e) {
-      status.textContent = 'Service worker failed: ' + e.message;
+    navigator.serviceWorker.register('/sw.js').then(function(reg) {
+      console.log('[player] SW registered, scope:', reg.scope);
+    }).catch(function(e) {
+      log('Service worker failed: ' + e.message);
     });
+  } else {
+    log('Service workers not supported in this browser.');
   }
 
   countEl.textContent = key;
@@ -1007,41 +1017,52 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     if (playing) return;
     playing = true;
     backdropLabel.textContent = key;
-    status.textContent = 'Resolving stream…';
+    log('Resolving stream…');
 
     // Wait for the service worker to be ready, then resolve via SW.
-    navigator.serviceWorker.ready.then(function() {
-      fetch('/yt-resolve?id=' + key)
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          if (data.error) {
-            status.textContent = 'Resolve failed: ' + data.error;
-            playing = false;
-            return;
-          }
-          status.textContent = '';
-          backdrop.style.display = 'none';
-          video.style.display = 'block';
+    navigator.serviceWorker.ready.then(function(reg) {
+      console.log('[player] SW ready, active:', reg.active ? 'yes' : 'no');
+      return fetch('/yt-resolve?id=' + key);
+    }).then(function(r) {
+      console.log('[player] /yt-resolve status:', r.status);
+      return r.json();
+    }).then(function(data) {
+      console.log('[player] resolve result:', JSON.stringify(data));
+      if (data.error) {
+        log('Resolve failed: ' + data.error);
+        playing = false;
+        return;
+      }
+      log('');
+      backdrop.style.display = 'none';
+      video.style.display = 'block';
 
-          if (data.adaptive) {
-            adaptive = true;
-            video.src = data.video;
-            audio.src = data.audio;
-            video.play();
-            audio.play();
-            startDriftCorrection();
-          } else {
-            adaptive = false;
-            video.src = data.video;
-            video.play();
-          }
-        })
-        .catch(function(e) {
-          status.textContent = 'Play failed: ' + e.message;
+      if (data.adaptive) {
+        adaptive = true;
+        video.src = data.video;
+        audio.src = data.audio;
+        console.log('[player] adaptive — video:', data.video.substring(0, 80), 'audio:', data.audio.substring(0, 80));
+        video.play().then(function() {
+          console.log('[player] video playing');
+          audio.play().catch(function(e) { console.log('[player] audio play error:', e.message); });
+          startDriftCorrection();
+        }).catch(function(e) {
+          log('Video play() rejected: ' + e.message);
           playing = false;
         });
+      } else {
+        adaptive = false;
+        video.src = data.video;
+        console.log('[player] progressive — src:', data.video.substring(0, 80));
+        video.play().then(function() {
+          console.log('[player] video playing');
+        }).catch(function(e) {
+          log('Video play() rejected: ' + e.message);
+          playing = false;
+        });
+      }
     }).catch(function(e) {
-      status.textContent = 'Service worker not ready: ' + e.message;
+      log('Play failed: ' + e.message);
       playing = false;
     });
   }
@@ -1062,17 +1083,31 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   // Handle video playback errors (e.g. format not supported, blocked).
   video.addEventListener('error', function() {
     if (video.error && video.error.code) {
-      status.textContent = 'Video error: ' + video.error.message + ' (code ' + video.error.code + ')';
+      var codes = {
+        1: 'loading aborted',
+        2: 'network error',
+        3: 'decode error',
+        4: 'source not supported',
+      };
+      log('Video error: ' + (codes[video.error.code] || video.error.code) + ' — YouTube may have blocked this stream.');
+      playing = false;
+    } else {
+      log('Video error (no details). YouTube may have blocked this stream.');
       playing = false;
     }
+  });
+
+  video.addEventListener('stalled', function() {
+    log('Video stalled — YouTube may have blocked this stream.');
+    playing = false;
   });
 
   // Show error if the video stalls and never starts.
   var stallTimer = setTimeout(function() {
     if (playing && video.currentTime === 0 && video.paused) {
-      status.textContent = 'Video stalled — YouTube may have blocked this stream.';
+      log('Video stalled — YouTube may have blocked this stream.');
     }
-  }, 8000);
+  }, 10000);
   video.addEventListener('playing', function() {
     clearTimeout(stallTimer);
   });

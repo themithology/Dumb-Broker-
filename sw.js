@@ -125,37 +125,11 @@ function pickBestFormat(streamingData) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // /gv?u=<googlevideo_url> — opaque media proxy.
-  // Fetches from googlevideo.com with no-cors (opaque response), pipes
-  // bytes straight back to the <video> element. This defeats CORS and
-  // keeps the googlevideo session alive (same SW → same session).
-  if (url.pathname.endsWith('/gv')) {
-    const target = url.searchParams.get('u');
-    if (!target) return;
-
-    event.respondWith(
-      fetch(target, {
-        mode: 'no-cors',
-        headers: {
-          'User-Agent': VISIONOS_UA,
-        },
-      }).then((upstream) => {
-        // Opaque response — pipe bytes straight through.
-        return new Response(upstream.body, {
-          status: upstream.status,
-          statusText: upstream.statusText,
-          headers: upstream.headers,
-        });
-      }).catch((e) => {
-        return new Response(`Proxy error: ${e.message}`, { status: 502 });
-      })
-    );
-    return;
-  }
-
   // /yt-resolve?id=<video_id> — InnerTube resolution via 2-hop.
   // The SW makes the InnerTube call directly (SW fetch bypasses CORS),
-  // then returns rewritten stream URLs pointing through /gv.
+  // then returns raw googlevideo URLs. The player sets these directly
+  // on the <video> element — media elements don't need CORS for playback,
+  // and the browser fetches googlevideo with the residential IP directly.
   if (url.pathname.endsWith('/yt-resolve')) {
     const videoId = url.searchParams.get('id');
     if (!videoId) return;
@@ -171,14 +145,10 @@ self.addEventListener('fetch', (event) => {
             });
           }
 
-          // Rewrite stream URLs through /gv proxy.
-          const origin = url.origin;
-          const proxyUrl = (u) => `${origin}/gv?u=${encodeURIComponent(u)}`;
-
           if (format.isAdaptive) {
             return new Response(JSON.stringify({
-              video: proxyUrl(format.video.url),
-              audio: proxyUrl(format.audio.url),
+              video: format.video.url,
+              audio: format.audio.url,
               adaptive: true,
               videoItag: format.video.itag,
               audioItag: format.audio.itag,
@@ -188,7 +158,7 @@ self.addEventListener('fetch', (event) => {
           }
 
           return new Response(JSON.stringify({
-            video: proxyUrl(format.url),
+            video: format.url,
             audio: null,
             adaptive: false,
             itag: format.itag,
