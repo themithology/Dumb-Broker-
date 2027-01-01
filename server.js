@@ -92,6 +92,20 @@ const CONFIG = {
   WARP_PROXY_HOST: process.env.WARP_PROXY_HOST || '127.0.0.1',
   WARP_PROXY_PORT: Number(process.env.WARP_PROXY_PORT) || 40000,
   WARP_ENABLED: process.env.WARP_ENABLED !== '0',
+  // ---- Piped API (primary trailer streaming path) ----
+  // Piped is a YouTube frontend with a free, unauthenticated REST API.
+  // /streams/{videoId} returns proxied stream URLs - the YouTube extraction
+  // happens on Piped's servers, not yours. This bypasses YouTube's IP-based
+  // bot-gate entirely. Used as the primary path before yt-dlp fallback.
+  // Verified-alive instances (Dec 2026): most of the public list is dead.
+  // Override with PIPED_INSTANCES (comma-separated URLs).
+  PIPED_INSTANCES: (process.env.PIPED_INSTANCES || 'https://api.piped.private.coffee,https://pipedapi.ducks.party').split(',').map(s => s.trim()).filter(Boolean),
+  // ---- Invidious API (secondary fallback after Piped) ----
+  // Similar to Piped but different API format. /api/v1/videos/{id}?local=true
+  // returns adaptiveFormats with proxied URLs. Verified-alive instances (Dec 2026).
+  INVIDIOUS_INSTANCES: (process.env.INVIDIOUS_INSTANCES || 'https://iv.catgirl.cloud,https://invidious.ritoge.com,https://inv.thepixora.com').split(',').map(s => s.trim()).filter(Boolean),
+  // Timeout for Piped/Invidious API metadata requests (ms). Short - fail fast and try next instance.
+  PIPED_TIMEOUT: Number(process.env.PIPED_TIMEOUT) || 8000,
 };
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -1064,6 +1078,162 @@ async function embedDownload(key) {
   }
 }
 
+// Fetch a direct stream URL from Piped API. Piped runs YouTube extraction
+// on its own servers (not your IP), so the YouTube bot-gate never sees your
+// server's IP. Returns { url, title } on success, or { error } on failure.
+async function pipedStream(key) {
+  for (const instance of CONFIG.PIPED_INSTANCES) {
+    const apiUrl = `${instance}/streams/${key}`;
+    const res = await new Promise((resolve) => {
+      const req = https.get(apiUrl, {
+        timeout: CONFIG.PIPED_TIMEOUT,
+        headers: { 'Accept': 'application/json' },
+      }, (resp) => {
+        let body = '';
+        resp.on('data', (chunk) => { body += chunk; });
+        resp.on('end', () => resolve({ status: resp.statusCode, body }));
+      });
+      req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: 'timeout' }); });
+      req.on('error', (e) => resolve({ status: 0, body: e.message }));
+    });
+    if (res.status !== 200) {
+      console.error(`[piped] ${instance} -> status ${res.status}, trying next`);
+      continue;
+    }
+    let data;
+    try { data = JSON.parse(res.body); } catch { continue; }
+    // Pick best video stream: prefer MP4, highest quality
+    const streams = (data.videoStreams || []).filter(s => s.url && s.mimeType && s.mimeType.includes('video/mp4'));
+    if (streams.length === 0) {
+      console.error(`[piped] ${instance} -> no MP4 video streams, trying next`);
+      continue;
+    }
+    streams.sort((a, b) => (b.height || 0) - (a.height || 0));
+    const best = streams[0];
+    console.error(`[piped] ${instance} -> stream ${best.height || '?'}p (${best.url.slice(0, 60)}...)`);
+    return { url: best.url, title: data.title || key, instance };
+  }
+  return { error: 'all piped instances failed' };
+}
+
+// Fetch a direct stream URL from Invidious API. Similar to Piped but uses
+// /api/v1/videos/{id}?local=true which proxies streams through the instance.
+// Returns { url, title } on success, or { error } on failure.
+async function invidiousStream(key) {
+  for (const instance of CONFIG.INVIDIOUS_INSTANCES) {
+    const apiUrl = `${instance}/api/v1/videos/${key}?local=true`;
+    const res = await new Promise((resolve) => {
+      const req = https.get(apiUrl, {
+        timeout: CONFIG.PIPED_TIMEOUT,
+        headers: { 'Accept': 'application/json' },
+      }, (resp) => {
+        let body = '';
+        resp.on('data', (chunk) => { body += chunk; });
+        resp.on('end', () => resolve({ status: resp.statusCode, body }));
+      });
+      req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: 'timeout' }); });
+      req.on('error', (e) => resolve({ status: 0, body: e.message }));
+    });
+    if (res.status !== 200) {
+      console.error(`[invidious] ${instance} -> status ${res.status}, trying next`);
+      continue;
+    }
+    let data;
+    try { data = JSON.parse(res.body); } catch { continue; }
+    const formats = (data.adaptiveFormats || []).filter(f =>
+      f.url && f.mimeType && (f.mimeType.includes('video/mp4') || f.mimeType.includes('video/webm'))
+    );
+    if (formats.length === 0) {
+      console.error(`[invidious] ${instance} -> no video formats, trying next`);
+      continue;
+    }
+    formats.sort((a, b) => {
+      const aMp4 = a.mimeType.includes('mp4') ? 1 : 0;
+      const bMp4 = b.mimeType.includes('mp4') ? 1 : 0;
+      if (aMp4 !== bMp4) return bMp4 - aMp4;
+      return (b.height || 0) - (a.height || 0);
+    });
+    const best = formats[0];
+    console.error(`[invidious] ${instance} -> stream ${best.height || '?'}p (${best.mimeType})`);
+    return { url: best.url, title: data.title || key, instance };
+  }
+  return { error: 'all invidious instances failed' };
+}
+
+// Stream a remote URL to the client with HTTP Range support. Used for Piped
+// proxied streams (the URL is on Piped's CDN, not YouTube directly).
+function streamRemoteUrl(remoteUrl, req, res, key) {
+  return new Promise((resolve) => {
+    let fileSize = 0;
+    const headUrl = new URL(remoteUrl);
+    const headReq = https.request({
+      hostname: headUrl.hostname,
+      path: headUrl.pathname + headUrl.search,
+      method: 'HEAD',
+      headers: { 'Accept': '*/*' },
+    }, (headRes) => {
+      fileSize = parseInt(headRes.headers['content-length'] || '0', 10);
+      headRes.destroy();
+      resolve(streamRemoteGet(remoteUrl, req, res, key, fileSize));
+    });
+    headReq.on('error', () => resolve(streamRemoteGet(remoteUrl, req, res, key, 0)));
+    headReq.end();
+  });
+}
+
+function streamRemoteGet(remoteUrl, req, res, key, fileSize) {
+  const url = new URL(remoteUrl);
+  const clientRange = req.headers.range;
+  const headers = {
+    'Content-Type': 'video/mp4',
+    'Accept-Ranges': 'bytes',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'public, max-age=3600',
+  };
+  if (fileSize > 0) headers['Content-Length'] = String(fileSize);
+
+  if (clientRange && fileSize > 0) {
+    const m = /bytes=(\d+)-(\d*)/.exec(clientRange);
+    if (m) {
+      const start = parseInt(m[1], 10);
+      const end = m[2] ? parseInt(m[2], 10) : fileSize - 1;
+      if (start >= fileSize) {
+        headers['Content-Range'] = `bytes */${fileSize}`;
+        res.writeHead(416, headers);
+        res.end();
+        return;
+      }
+      const sliceEnd = Math.min(end, fileSize - 1);
+      headers['Content-Range'] = `bytes ${start}-${sliceEnd}/${fileSize}`;
+      headers['Content-Length'] = String(sliceEnd - start + 1);
+      res.writeHead(206, headers);
+      const upstream = https.request({
+        hostname: url.hostname,
+        path: url.pathname + url.search,
+        method: 'GET',
+        headers: { 'Range': `bytes=${start}-${sliceEnd}` },
+      }, (upRes) => {
+        upRes.pipe(res);
+      });
+      upstream.on('error', () => { try { res.end(); } catch {} });
+      upstream.end();
+      return;
+    }
+  }
+
+  res.writeHead(200, headers);
+  const upstream = https.request({
+    hostname: url.hostname,
+    path: url.pathname + url.search,
+    method: 'GET',
+    headers: { 'Accept': '*/*' },
+  }, (upRes) => {
+    upRes.pipe(res);
+  });
+  upstream.on('error', () => { try { res.end(); } catch {} });
+  upstream.end();
+}
+
 // Serve a downloaded MP4 file with HTTP range support. The server tries
 // embed-page extraction first (URLs may not be IP-bound), then falls back
 // to yt-dlp download. The browser's <video> tag handles range requests
@@ -1091,18 +1261,36 @@ async function handleStream(req, res, u, key) {
   }
 
   try {
-    // 1. Try embed-page extraction + download (URLs may not be IP-bound).
-    //    Skip when WARP proxy is active — embedDownload fetches YouTube
+    // 1. Try Piped API first - the YouTube extraction happens on Piped's
+    //    servers, not ours. This bypasses YouTube's IP-based bot-gate
+    //    entirely, regardless of our server's IP reputation.
+    const piped = await pipedStream(key);
+    if (piped.url) {
+      console.error(`[stream] Piped stream ready for ${key} - streaming from ${piped.instance}`);
+      return await streamRemoteUrl(piped.url, req, res, key);
+    }
+    console.error(`[stream] Piped failed for ${key}: ${piped.error} - trying Invidious`);
+
+    // 2. Try Invidious API - similar concept, different instances.
+    const invidious = await invidiousStream(key);
+    if (invidious.url) {
+      console.error(`[stream] Invidious stream ready for ${key} - streaming from ${invidious.instance}`);
+      return await streamRemoteUrl(invidious.url, req, res, key);
+    }
+    console.error(`[stream] Invidious failed for ${key}: ${invidious.error} - falling back to embed/yt-dlp`);
+
+    // 3. Try embed-page extraction + download (URLs may not be IP-bound).
+    //    Skip when WARP proxy is active - embedDownload fetches YouTube
     //    directly without the proxy and hangs forever on datacenter IPs.
     let result;
     if (CONFIG.WARP_ENABLED && WARP_STARTED) {
-      console.error(`[stream] WARP active — skipping embed path, using yt-dlp directly`);
+      console.error(`[stream] WARP active - skipping embed path, using yt-dlp directly`);
       result = await ytdlDownload(key);
     } else {
       result = await embedDownload(key);
       if (result.error) {
         console.error(`[stream] embed download failed for ${key}: ${result.error}`);
-        // 2. Fall back to yt-dlp download.
+        // 4. Fall back to yt-dlp download.
         result = await ytdlDownload(key);
       }
     }
