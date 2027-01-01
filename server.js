@@ -64,6 +64,9 @@ const CONFIG = {
   YTDLP_PATH: process.env.YTDLP_PATH || path.join(__dirname, 'deps', 'yt-dlp'),
   // Path to the bgutil-pot (Rust) binary. Auto-downloaded if not found.
   BGUTIL_POT_PATH: process.env.BGUTIL_POT_PATH || path.join(__dirname, 'deps', 'bgutil-pot'),
+  // Path to ffmpeg binary. Needed to merge adaptive (bestvideo+bestaudio)
+  // formats. Auto-downloaded as a static build if not found on PATH.
+  FFMPEG_PATH: process.env.FFMPEG_PATH || path.join(__dirname, 'deps', 'ffmpeg'),
   // URL of the bgutil PO-token sidecar. Auto-started on port 4416.
   POT_PROVIDER_URL: process.env.POT_PROVIDER_URL || 'http://127.0.0.1:4416',
   // yt-dlp extraction/download timeout (ms). Must be longer than the sum
@@ -618,10 +621,14 @@ async function ytdlDownload(key) {
     // Hard socket/download timeouts so yt-dlp can't hang forever on a stalled
     // SOCKS5 connection through WARP. These bound the per-request time.
     '--socket-timeout', '20',
-    // Use "best" format selector — the "web" player client provides adaptive
-    // formats (separate video/audio), not progressive (18/22/160). "best"
-    // adapts to whatever's available regardless of client.
-    '-f', 'best',
+    // ffmpeg for merging adaptive formats (bestvideo+bestaudio).
+    // Falls back to ffmpeg on PATH if the provisioned binary is missing.
+    '--ffmpeg-location', CONFIG.FFMPEG_PATH,
+    // Adaptive formats (separate video/audio) from tv_downgraded/android_vr/
+    // mweb/web_embedded need bestvideo+bestaudio + merge. "best" fallback
+    // covers progressive formats (18/22/160) that have video+audio combined.
+    '-f', 'bestvideo+bestaudio/best',
+    '--merge-output-format', 'mp4',
     '-o', outPath,
   ];
   const pluginDir = path.join(CONFIG.DEPS_DIR, 'plugins');
@@ -1684,11 +1691,12 @@ async function provisionDeps() {
 
   // --- yt-dlp standalone binary ---
   // Check if yt-dlp is missing OR corrupted (fails self-test), OR if
-  // bgutil-pot is missing. If any of these is true, run the provision block.
+  // bgutil-pot or ffmpeg is missing. If any of these is true, run the provision block.
   const ytdlpNeedsFix = !existsSync(CONFIG.YTDLP_PATH) || !testBinary(CONFIG.YTDLP_PATH);
   const bgutilNeedsFix = !existsSync(CONFIG.BGUTIL_POT_PATH);
-  if (ytdlpNeedsFix || bgutilNeedsFix) {
-    console.log(`[provision] Downloading yt-dlp + bgutil-pot for ${arch}...`);
+  const ffmpegNeedsFix = !existsSync(CONFIG.FFMPEG_PATH) || !testBinary(CONFIG.FFMPEG_PATH);
+  if (ytdlpNeedsFix || bgutilNeedsFix || ffmpegNeedsFix) {
+    console.log(`[provision] Downloading yt-dlp + bgutil-pot + ffmpeg for ${arch}...`);
     mkdirSync(depsDir, { recursive: true });
 
     // yt-dlp standalone (PyInstaller — bundles Python, no install needed)
@@ -1733,6 +1741,20 @@ async function provisionDeps() {
         chmodSync(CONFIG.BGUTIL_POT_PATH, 0o755);
       } catch (e) {
         console.warn(`[provision]  bgutil-pot download failed: ${e.message}. Trailers may fail PO-token.`);
+      }
+    }
+
+    // ffmpeg static binary — needed to merge adaptive formats
+    // (bestvideo+bestaudio). Single fully-static binary, no deps.
+    if (ffmpegNeedsFix) {
+      const ffmpegArch = arch === 'aarch64' ? 'linuxarm64' : 'linux64';
+      const ffmpegUrl = `https://github.com/chodeus/ffmpeg-static/releases/latest/download/ffmpeg-${ffmpegArch}`;
+      try {
+        console.log(`[provision]  ffmpeg → ${CONFIG.FFMPEG_PATH}`);
+        await downloadFile(ffmpegUrl, CONFIG.FFMPEG_PATH);
+        chmodSync(CONFIG.FFMPEG_PATH, 0o755);
+      } catch (e) {
+        console.warn(`[provision]  ffmpeg download failed: ${e.message}. Adaptive merge will fail.`);
       }
     }
 

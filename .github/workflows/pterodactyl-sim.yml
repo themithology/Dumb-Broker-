@@ -33,7 +33,7 @@ jobs:
 
           # Install curl, tar, unzip (yt-dlp, wgcf, and plugin extraction need these)
           RUN apt-get update -qq && \
-              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip unzip && \
+              apt-get install -y -qq --no-install-recommends curl ca-certificates tar gzip unzip ffmpeg && \
               rm -rf /var/lib/apt/lists/*
 
           # Set up as the container user
