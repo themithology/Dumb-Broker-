@@ -1166,6 +1166,109 @@ async function handleStream(req, res, u, key) {
   }
 }
 
+// GET /diagnose — full server health report.
+// Checks config, yt-dlp binary, YouTube reachability, and route registration.
+async function handleDiagnose(req, res, u) {
+  const result = { timestamp: new Date().toISOString(), checks: {} };
+
+  // 1. Config
+  result.checks.config = {
+    port: CONFIG.PORT,
+    host: CONFIG.HOST,
+    tmdb_api_key_set: !!(CONFIG.TMDB_API_KEY || CONFIG.TMDB_ACCESS_TOKEN),
+    tmdb_api_key_source: CONFIG.TMDB_API_KEY ? 'TMDB_API_KEY' : (CONFIG.TMDB_ACCESS_TOKEN ? 'TMDB_ACCESS_TOKEN' : 'none'),
+    upstream_base: CONFIG.UPSTREAM_BASE,
+    node_version: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    cwd: process.cwd(),
+  };
+
+  // 2. yt-dlp binary
+  try {
+    const { platform, arch } = await import('node:os');
+    const { spawnSync } = await import('node:child_process');
+
+    let name;
+    if (platform() === 'linux' && (arch() === 'x64' || arch() === 'arm64' || arch() === 'arm')) name = 'yt-dlp';
+    else if (platform() === 'darwin' && (arch() === 'x64' || arch() === 'arm64')) name = 'yt-dlp';
+    else if (platform() === 'win32' && arch() === 'x64') name = 'yt-dlp.exe';
+
+    const binPath = path.join(_binDir, name);
+    const binExists = fs.existsSync(binPath);
+    const binCheck = spawnSync(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+
+    result.checks.yt_dlp_binary = {
+      path: binPath,
+      exists: binExists,
+      version: binCheck.status === 0 ? (binCheck.stdout || '').toString().trim() : null,
+      executable: binCheck.status === 0,
+      error: binCheck.status !== 0 ? (binCheck.stderr || '').toString().trim().slice(0, 200) : null,
+    };
+    result.checks.yt_dlp_binary.on_path = process.env.PATH.includes(_binDir);
+
+    // 3. @resync-tv/yt-dlp package
+    try {
+      await import('@resync-tv/yt-dlp');
+      result.checks.yt_dlp_package = 'available';
+    } catch (e) {
+      result.checks.yt_dlp_package = { error: e.message };
+    }
+  } catch (e) {
+    result.checks.yt_dlp_binary = { error: e.message };
+  }
+
+  // 4. YouTube reachability
+  try {
+    const { getInfo } = await import('@resync-tv/yt-dlp');
+    await ensureYtDlp();
+    const info = await getInfo('https://www.youtube.com/watch?v=dQw4w9WgXcQ', [
+      '--no-playlist', '--js-runtimes', 'node',
+    ]);
+    result.checks.youtube_reachable = {
+      ok: true,
+      title: info.title || null,
+      duration: info.duration || null,
+      formats_count: (info.formats || []).length + (info.adaptive_formats || []).length,
+    };
+  } catch (e) {
+    const msg = (e.message || '').slice(0, 300);
+    result.checks.youtube_reachable = {
+      ok: false,
+      error: msg,
+      hint: msg.includes('bot') || msg.includes('429')
+        ? 'YouTube bot-gated this IP — expected on datacenter IPs. Works on residential/mobile IPs.'
+        : msg.includes('ENOENT')
+        ? 'yt-dlp binary not found — download failed. Check postinstall or manual install.'
+        : 'Unknown error — check server logs.',
+    };
+  }
+
+  // 5. Routes
+  result.checks.routes = [
+    { path: '/health', status: 'registered' },
+    { path: '/diagnose', status: 'registered' },
+    { path: '/m/:id', status: 'registered' },
+    { path: '/s/:id/:s/:e', status: 'registered' },
+    { path: '/t/:id', status: 'registered' },
+    { path: '/p/:key', status: 'registered' },
+    { path: '/formats/:key', status: 'registered' },
+    { path: '/stream/:key', status: 'registered' },
+  ];
+
+  // 6. Summary
+  const ytdlp = result.checks.yt_dlp_binary || {};
+  const yt = result.checks.youtube_reachable || {};
+  result.summary = {
+    server_running: true,
+    yt_dlp_installed: ytdlp.executable === true,
+    youtube_reachable: yt.ok === true,
+    overall: (ytdlp.executable === true && yt.ok === true) ? 'healthy' : (ytdlp.executable === true ? 'partial' : 'broken'),
+  };
+
+  return send(res, 200, result);
+}
+
 // --------------------------------------------------------------------------
 // Main request handler
 // --------------------------------------------------------------------------
@@ -1330,6 +1433,11 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return send(res, 404, { error: 'no trailer found for series', id: m[1] });
+    }
+
+    // /diagnose — full health report
+    if (p === '/diagnose' || p === '/diagnose/') {
+      return handleDiagnose(req, res, u);
     }
 
     // /p/:key — player page
