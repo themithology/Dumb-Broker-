@@ -224,6 +224,22 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   assert.match(html, /serviceWorker\.register/, 'registers service worker');
   assert.match(html, /\/yt-resolve/, 'resolves streams via SW endpoint');
   assert.match(html, /backdrop/, 'has click-to-play backdrop');
+  assert.match(html, /playHls/, 'prefers HLS manifest playback');
+  assert.match(html, /\/hls\.min\.js/, 'loads hls.js for Chrome/Firefox');
+  assert.match(html, /canPlayType.*mpegurl/, 'checks native HLS support (Safari)');
+});
+
+test('GET /hls.min.js serves the hls.js library', async (t) => {
+  const env = { PORT: '4113', TMDB_API_KEY: 'test', UPSTREAM_BASE: 'http://127.0.0.1:1' };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/hls.min.js`);
+  assert.equal(r.status, 200);
+  const ct = r.headers.get('content-type');
+  assert.match(ct, /javascript/, 'served as JavaScript');
+  const body = await r.text();
+  assert.ok(body.length > 1000, 'hls.js file is present');
 });
 
 test('GET /p/m/:id redirects to player page with resolved trailer key', async (t) => {

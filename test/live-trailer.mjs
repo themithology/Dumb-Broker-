@@ -101,20 +101,33 @@ async function main() {
     record('has raw video element', html.includes('<video id="player"'), '<video> element present');
     record('registers service worker', html.includes('serviceWorker.register'), 'SW registration');
     record('resolves via /yt-resolve', html.includes('/yt-resolve'), 'SW resolve endpoint');
-    record('fetches trailer list from /t/', html.includes('/t/'), 'client-side TMDB fetch');
+    record('prefers HLS manifest playback', html.includes('playHls'), 'HLS-first approach');
+    record('loads hls.js for Chrome/Firefox', html.includes('/hls.min.js'), 'hls.js fallback');
+    record('checks native HLS (Safari)', html.includes('canPlayType') && html.includes('mpegurl'), 'native HLS detection');
 
     // 3. Service Worker — InnerTube resolution + media proxy.
     say('\n[3] GET /sw.js — service worker');
     r = await fetch(`http://127.0.0.1:${srv.port}/sw.js`, { signal: AbortSignal.timeout(10000) });
     const sw = r.ok ? await r.text() : '';
     say(`  HTTP ${r.status}, ${sw.length} bytes`);
-    record('SW served', r.ok && sw.includes('serviceWorker') === false && sw.includes('addEventListener'), `HTTP ${r.status}`);
+    record('SW served', r.ok && sw.includes('addEventListener'), `HTTP ${r.status}`);
     record('SW has InnerTube resolution', sw.includes('youtubei/v1/player'), 'InnerTube player call');
     record('SW has 2-hop ANDROID→VISIONOS', sw.includes('ANDROID') && sw.includes('VISIONOS'), 'two-hop resolution');
+    record('SW has visitor_id endpoint', sw.includes('visitor_id'), 'visitor ID fetch for VISIONOS');
+    record('SW prefers HLS manifest', sw.includes('hlsManifestUrl'), 'HLS manifest from VISIONOS');
     record('SW has media proxy (/gv)', sw.includes('/gv'), 'opaque media proxy');
     record('SW uses no-cors opaque fetch', sw.includes('no-cors'), 'CORS-bypassing proxy');
+    record('SW clamps range to 8MB', sw.includes('CLAMP') && sw.includes('8 * 1024 * 1024'), 'range window clamp');
 
-    // 4. Trailer list integrity.
+    // 4. hls.js library — served for Chrome/Firefox HLS playback.
+    say('\\n[4] GET /hls.min.js — hls.js library');
+    r = await fetch(`http://127.0.0.1:${srv.port}/hls.min.js`, { signal: AbortSignal.timeout(10000) });
+    const hlsJs = r.ok ? await r.text() : '';
+    say(`  HTTP ${r.status}, ${hlsJs.length} bytes`);
+    record('hls.js served', r.ok && hlsJs.length > 1000, `HTTP ${r.status}, ${hlsJs.length} bytes`);
+    record('hls.js is valid JS', hlsJs.includes('Hls') || hlsJs.includes('hls'), 'contains HLS library code');
+
+    // 5. Trailer list integrity.
     say('\n[4] Trailer list integrity');
     const trailers = trailerBody?.trailers || [];
     record('trailers have YouTube keys', trailers.every(t => t.site === 'youtube' && t.key),

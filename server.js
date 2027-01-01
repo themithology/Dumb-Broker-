@@ -963,7 +963,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
 .backdrop .play svg{width:28px;height:28px;fill:#fff}
 .backdrop .label{position:absolute;bottom:16px;left:20px;font-size:14px;color:#ccc}
 .status{padding:10px 20px;text-align:center;color:#888;font-size:13px}
-.error{padding:10px 20px;text-align:center;color:#e50914;font-size:13px}
 </style>
 </head>
 <body>
@@ -993,22 +992,11 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   var countEl = document.getElementById('count');
   var adaptive = false;
   var playing = false;
+  var hlsInstance = null;
 
-  // Visible error log for debugging.
   function log(msg) {
     console.log('[player]', msg);
     status.textContent = msg;
-  }
-
-  // Register the service worker (handles InnerTube calls only).
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').then(function(reg) {
-      console.log('[player] SW registered, scope:', reg.scope);
-    }).catch(function(e) {
-      log('Service worker failed: ' + e.message);
-    });
-  } else {
-    log('Service workers not supported in this browser.');
   }
 
   countEl.textContent = key;
@@ -1019,7 +1007,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     backdropLabel.textContent = key;
     log('Resolving stream…');
 
-    // Wait for the service worker to be ready, then resolve via SW.
     navigator.serviceWorker.ready.then(function(reg) {
       console.log('[player] SW ready, active:', reg.active ? 'yes' : 'no');
       return fetch('/yt-resolve?id=' + key);
@@ -1027,7 +1014,7 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
       console.log('[player] /yt-resolve status:', r.status);
       return r.json();
     }).then(function(data) {
-      console.log('[player] resolve result:', JSON.stringify(data));
+      console.log('[player] resolve result:', JSON.stringify(data).substring(0, 200));
       if (data.error) {
         log('Resolve failed: ' + data.error);
         playing = false;
@@ -1037,29 +1024,14 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
       backdrop.style.display = 'none';
       video.style.display = 'block';
 
-      if (data.adaptive) {
-        adaptive = true;
-        video.src = data.video;
-        audio.src = data.audio;
-        console.log('[player] adaptive — video:', data.video.substring(0, 80), 'audio:', data.audio.substring(0, 80));
-        video.play().then(function() {
-          console.log('[player] video playing');
-          audio.play().catch(function(e) { console.log('[player] audio play error:', e.message); });
-          startDriftCorrection();
-        }).catch(function(e) {
-          log('Video play() rejected: ' + e.message);
-          playing = false;
-        });
+      // PRIMARY PATH: HLS manifest — plays fully without PO token.
+      if (data.hls) {
+        log('Using HLS manifest');
+        playHls(data.hls);
       } else {
-        adaptive = false;
-        video.src = data.video;
-        console.log('[player] progressive — src:', data.video.substring(0, 80));
-        video.play().then(function() {
-          console.log('[player] video playing');
-        }).catch(function(e) {
-          log('Video play() rejected: ' + e.message);
-          playing = false;
-        });
+        // FALLBACK: DASH through /gv proxy (may 403 past ~1MB without PO token).
+        log('No HLS — using DASH proxy');
+        playDash(data);
       }
     }).catch(function(e) {
       log('Play failed: ' + e.message);
@@ -1067,7 +1039,78 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     });
   }
 
-  // Keep separate audio in sync with video (adaptive formats only).
+  function playHls(hlsUrl) {
+    // Safari / iOS: native HLS playback.
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      console.log('[player] native HLS');
+      video.src = hlsUrl;
+      video.play().then(function() {
+        console.log('[player] video playing (native HLS)');
+      }).catch(function(e) {
+        log('HLS play() rejected: ' + e.message);
+        playing = false;
+      });
+      return;
+    }
+
+    // Chrome / Firefox: use hls.js.
+    if (typeof Hls === 'undefined') {
+      // Load hls.js dynamically.
+      var s = document.createElement('script');
+      s.src = '/hls.min.js';
+      s.onload = function() {
+        console.log('[player] hls.js loaded, initializing');
+        initHlsJs(hlsUrl);
+      };
+      s.onerror = function() {
+        log('Failed to load hls.js');
+        playing = false;
+      };
+      document.head.appendChild(s);
+    } else {
+      initHlsJs(hlsUrl);
+    }
+  }
+
+  function initHlsJs(hlsUrl) {
+    if (hlsInstance) {
+      hlsInstance.destroy();
+    }
+    hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
+    hlsInstance.loadSource(hlsUrl);
+    hlsInstance.attachMedia(video);
+    hlsInstance.on(Hls.Events.MANIFEST_PARSED, function() {
+      console.log('[player] HLS manifest parsed, playing');
+      video.play().then(function() {
+        console.log('[player] video playing (hls.js)');
+      }).catch(function(e) {
+        log('HLS play() rejected: ' + e.message);
+        playing = false;
+      });
+    });
+    hlsInstance.on(Hls.Events.ERROR, function(event, data) {
+      if (data.fatal) {
+        log('HLS fatal error: ' + data.type + ' — ' + data.details);
+        playing = false;
+      }
+    });
+  }
+
+  function playDash(data) {
+    if (data.adaptive) {
+      adaptive = true;
+      video.src = data.video;
+      audio.src = data.audio;
+      video.play();
+      audio.play();
+      startDriftCorrection();
+    } else {
+      adaptive = false;
+      video.src = data.video;
+      video.play();
+    }
+  }
+
   function startDriftCorrection() {
     setInterval(function() {
       if (!adaptive) return;
@@ -1080,7 +1123,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     }, 500);
   }
 
-  // Handle video playback errors (e.g. format not supported, blocked).
   video.addEventListener('error', function() {
     if (video.error && video.error.code) {
       var codes = {
@@ -1102,7 +1144,6 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
     playing = false;
   });
 
-  // Show error if the video stalls and never starts.
   var stallTimer = setTimeout(function() {
     if (playing && video.currentTime === 0 && video.paused) {
       log('Video stalled — YouTube may have blocked this stream.');
@@ -1111,6 +1152,17 @@ body{background:#0a0a0a;color:#eee;font-family:system-ui,-apple-system,sans-seri
   video.addEventListener('playing', function() {
     clearTimeout(stallTimer);
   });
+
+  // Register the service worker (handles InnerTube calls + media proxy).
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').then(function(reg) {
+      console.log('[player] SW registered, scope:', reg.scope);
+    }).catch(function(e) {
+      log('Service worker failed: ' + e.message);
+    });
+  } else {
+    log('Service workers not supported in this browser.');
+  }
 
   backdrop.onclick = play;
 })();
@@ -1292,6 +1344,13 @@ const server = http.createServer(async (req, res) => {
     if (p === '/sw.js') {
       const sw = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sw.js'), 'utf8');
       return send(res, 200, sw, 'application/javascript; charset=utf-8');
+    }
+
+    // /hls.min.js — hls.js library for HLS playback in Chrome/Firefox
+    if (p === '/hls.min.js') {
+      const hls = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'hls.min.js'));
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      return res.end(hls);
     }
 
     return send(res, 404, {

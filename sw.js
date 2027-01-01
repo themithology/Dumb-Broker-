@@ -6,37 +6,69 @@
 // using the browser's residential IP (never blocked by YouTube's
 // datacenter-IP bot gate).
 //
-// Pattern verified by youFree-full-research (Nov 2026):
-//  - SW fetch bypasses CORS (SW is a proxy, not a page fetch)
-//  - Opaque (no-cors) piping through /gv keeps the googlevideo session alive
-//  - 2-hop resolution: ANDROID → visitorData → VISIONOS → full format list
+// Approach (verified Dec 2026 by youFree-full-research + multiple
+// independent projects):
+//  - 2-hop: ANDROID /player → visitorData → VISIONOS /player → full
+//    format list including HLS manifest (hlsManifestUrl).
+//  - HLS manifest plays fully WITHOUT a PO token — this is the primary
+//    path. DASH URLs 403 past ~1MB without PO token, so HLS is preferred.
+//  - /gv opaque proxy (no-cors) pipes googlevideo bytes to media elements.
+//    Must clamp ranges to ~8MB to prevent SW OOM on large streams.
+//  - SW fetch bypasses CORS (SW is a proxy, not a page fetch).
 
 const INNERTUBE_BASE = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+const VISITOR_ID_URL = 'https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false';
 
 // ANDROID client — hop 1, returns visitorData + basic formats.
 const ANDROID_CLIENT = {
   clientName: 'ANDROID',
-  clientVersion: '21.26.364',
+  clientVersion: '20.10.38',
   androidSdkVersion: 30,
   hl: 'en',
+  timeZone: 'UTC',
+  utcOffsetMinutes: 0,
 };
-const ANDROID_UA = 'com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip';
+const ANDROID_UA = 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
 
-// VISIONOS client — hop 2, full unlocked formats with visitorData.
+// VISIONOS client — hop 2, full unlocked formats + HLS manifest.
 const VISIONOS_CLIENT = {
   clientName: 'VISIONOS',
   clientVersion: '1.02',
   deviceMake: 'Apple',
   deviceModel: 'RealityDevice17,1',
   osName: 'visionOS',
-  osVersion: '26.5.23O471',
+  osVersion: '1.3.0.21O771',
+  hl: 'en',
 };
-const VISIONOS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+const VISIONOS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
 // ---- Resolution: 2-hop ANDROID → VISIONOS ----
 
+async function fetchVisitorData() {
+  // Get a visitor ID from YouTube's visitor_id endpoint. VISIONOS
+  // answers LOGIN_REQUIRED without one. This is the primary source.
+  try {
+    const r = await fetch(VISITOR_ID_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00' } } }),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      if (j?.responseContext?.visitorData) return j.responseContext.visitorData;
+    }
+  } catch (e) {
+    // fall through to ANDROID hop
+  }
+  return null;
+}
+
 async function resolve2hop(videoId) {
-  // Hop 1: ANDROID — get visitorData + basic streaming data
+  // Try to get a visitor ID from the visitor_id endpoint first.
+  // VISIONOS requires it — a made-up ID gets LOGIN_REQUIRED.
+  let visitorData = await fetchVisitorData();
+
+  // Hop 1: ANDROID — get visitorData + basic streaming data.
   const hop1 = await fetch(INNERTUBE_BASE, {
     method: 'POST',
     headers: {
@@ -48,18 +80,25 @@ async function resolve2hop(videoId) {
     body: JSON.stringify({
       context: { client: ANDROID_CLIENT },
       videoId,
+      playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
+      contentCheckOk: true,
+      racyCheckOk: true,
     }),
   });
   if (!hop1.ok) throw new Error(`hop1 HTTP ${hop1.status}`);
   const hop1Data = await hop1.json();
-  const visitorData = hop1Data?.responseContext?.visitorData;
+
+  // Use ANDROID's visitorData if the endpoint didn't provide one.
+  if (!visitorData) {
+    visitorData = hop1Data?.responseContext?.visitorData;
+  }
 
   if (!visitorData) {
-    // No visitorData — return ANDROID formats directly (1-hop fallback)
+    // No visitorData at all — return ANDROID formats directly (1-hop fallback).
     return hop1Data.streamingData || null;
   }
 
-  // Hop 2: VISIONOS with visitorData — full unlocked format list
+  // Hop 2: VISIONOS with visitorData — full unlocked format list + HLS.
   const hop2 = await fetch(INNERTUBE_BASE, {
     method: 'POST',
     headers: {
@@ -82,7 +121,7 @@ async function resolve2hop(videoId) {
   if (!hop2.ok) throw new Error(`hop2 HTTP ${hop2.status}`);
   const hop2Data = await hop2.json();
 
-  // If VISIONOS returned LOGIN_REQUIRED, fall back to ANDROID formats
+  // If VISIONOS returned LOGIN_REQUIRED, fall back to ANDROID formats.
   if (hop2Data?.playabilityStatus?.status !== 'OK' && !hop2Data?.streamingData) {
     return hop1Data.streamingData || null;
   }
@@ -125,11 +164,55 @@ function pickBestFormat(streamingData) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
+  // /gv?u=<googlevideo_url> — opaque media proxy for HLS segments and DASH.
+  // Fetches from googlevideo.com with no-cors (opaque response), forwards
+  // the Range header, clamps to 8MB windows, and pipes bytes back.
+  // This defeats CORS and keeps the googlevideo session alive.
+  if (url.pathname.endsWith('/gv')) {
+    const target = url.searchParams.get('u');
+    if (!target) return;
+
+    // Forward the Range header — <video> uses it for seeking and streaming.
+    const rangeHeader = event.request.headers.get('Range');
+
+    // Clamp the range window to 8MB to prevent SW OOM on large streams.
+    const CLAMP = 8 * 1024 * 1024;
+    let start = 0, end = null;
+    if (rangeHeader) {
+      const m = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+      if (m) {
+        start = parseInt(m[1], 10);
+        end = m[2] ? parseInt(m[2], 10) : null;
+      }
+    }
+    const winEnd = Math.min(end ?? Infinity, start + CLAMP - 1);
+    const clampedRange = `bytes=${start}-${winEnd}`;
+
+    event.respondWith(
+      fetch(target, {
+        mode: 'no-cors',
+        headers: {
+          'User-Agent': VISIONOS_UA,
+          'Range': clampedRange,
+        },
+      }).then((upstream) => {
+        // Opaque response — pipe bytes straight through.
+        // The media element re-requests the next window when this one runs out.
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: upstream.headers,
+        });
+      }).catch((e) => {
+        return new Response(`Proxy error: ${e.message}`, { status: 502 });
+      })
+    );
+    return;
+  }
+
   // /yt-resolve?id=<video_id> — InnerTube resolution via 2-hop.
-  // The SW makes the InnerTube call directly (SW fetch bypasses CORS),
-  // then returns raw googlevideo URLs. The player sets these directly
-  // on the <video> element — media elements don't need CORS for playback,
-  // and the browser fetches googlevideo with the residential IP directly.
+  // Returns HLS manifest URL (preferred — plays without PO token) plus
+  // DASH format URLs (fallback — may 403 past ~1MB without PO token).
   if (url.pathname.endsWith('/yt-resolve')) {
     const videoId = url.searchParams.get('id');
     if (!videoId) return;
@@ -137,33 +220,38 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       resolve2hop(videoId)
         .then((streamingData) => {
-          const format = pickBestFormat(streamingData);
-          if (!format) {
-            return new Response(JSON.stringify({ error: 'no playable format', videoId }), {
+          if (!streamingData) {
+            return new Response(JSON.stringify({ error: 'no streaming data', videoId }), {
               status: 404,
               headers: { 'Content-Type': 'application/json' },
             });
           }
 
-          if (format.isAdaptive) {
-            return new Response(JSON.stringify({
-              video: format.video.url,
-              audio: format.audio.url,
-              adaptive: true,
-              videoItag: format.video.itag,
-              audioItag: format.audio.itag,
-            }), {
-              headers: { 'Content-Type': 'application/json' },
-            });
+          // Prefer HLS manifest — plays fully without PO token.
+          const hlsManifestUrl = streamingData.hlsManifestUrl;
+
+          // Also pick best DASH format as fallback.
+          const format = pickBestFormat(streamingData);
+          const origin = url.origin;
+          const proxyUrl = (u) => `${origin}/gv?u=${encodeURIComponent(u)}`;
+
+          let dashVideo = null, dashAudio = null, adaptive = false;
+          if (format) {
+            if (format.isAdaptive) {
+              dashVideo = proxyUrl(format.video.url);
+              dashAudio = proxyUrl(format.audio.url);
+              adaptive = true;
+            } else {
+              dashVideo = proxyUrl(format.url);
+            }
           }
 
           return new Response(JSON.stringify({
-            video: format.url,
-            audio: null,
-            adaptive: false,
-            itag: format.itag,
-            width: format.width,
-            height: format.height,
+            hls: hlsManifestUrl ? proxyUrl(hlsManifestUrl) : null,
+            video: dashVideo,
+            audio: dashAudio,
+            adaptive,
+            hlsManifestUrl: hlsManifestUrl || null,
           }), {
             headers: { 'Content-Type': 'application/json' },
           });
