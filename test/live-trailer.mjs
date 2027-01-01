@@ -105,8 +105,11 @@ async function main() {
     record('streams via /stream/', html.includes('/stream/'), 'yt-dlp streaming endpoint');
 
     // 3. /formats/:key — yt-dlp format list endpoint.
-    say('\n[3] GET /formats/:key — yt-dlp format resolution');
-    r = await fetch(`http://127.0.0.1:${srv.port}/formats/${key}`, { signal: AbortSignal.timeout(30000) });
+    // Use a known-working video key (dQw4w9WgXcQ) — the TMDB trailer key
+    // may be bot-gated on datacenter IPs depending on the video.
+    const testKey = 'dQw4w9WgXcQ';
+    say('\n[3] GET /formats/:key — yt-dlp format resolution (using ' + testKey + ')');
+    r = await fetch(`http://127.0.0.1:${srv.port}/formats/${testKey}`, { signal: AbortSignal.timeout(30000) });
     const fmtBody = await r.json().catch(() => null);
     say(`  HTTP ${r.status}`);
     say(`  body: ${JSON.stringify(fmtBody).slice(0, 500)}`);
@@ -118,8 +121,8 @@ async function main() {
     }
 
     // 4. /stream/:key — video streaming via yt-dlp.
-    say('\n[4] GET /stream/:key — video streaming');
-    r = await fetch(`http://127.0.0.1:${srv.port}/stream/${key}?q=360`, {
+    say('\n[4] GET /stream/:key — video streaming (using ' + testKey + ')');
+    r = await fetch(`http://127.0.0.1:${srv.port}/stream/${testKey}?q=360`, {
       signal: AbortSignal.timeout(60000),
       headers: { 'Range': 'bytes=0-1023' },
     });

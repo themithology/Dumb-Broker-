@@ -990,6 +990,7 @@ async function handleFormats(req, res, u, key) {
   const { code, stdout, stderr } = await runYtDlp([
     '--no-warnings',
     '--no-playlist',
+    '--extractor-args', 'youtube:player_client=web,web_safari,web_embedded,mweb',
     '--list-formats',
     '--print', '%(height)s|%(vcodec)s|%(acodec)s|%(ext)s|%(bitrate)s|%(format_id)s',
     '--skip-download',
@@ -1046,6 +1047,7 @@ async function handleStream(req, res, u, key) {
   const args = [
     '--no-warnings',
     '--no-playlist',
+    '--extractor-args', 'youtube:player_client=web,web_safari,web_embedded,mweb',
     ...formatArgs,
     '-o', '-',  // stdout
     '--force-keyframes-at-cuts',
