@@ -90,6 +90,7 @@ const ANDROID_CONTEXT = {
 };
 
 const INNERTUBE_BASE = process.env.INNERTUBE_BASE_URL || 'https://www.youtube.com/youtubei/v1/player';
+const VISITOR_ID_BASE = process.env.VISITOR_ID_BASE_URL || 'https://youtubei.googleapis.com/youtubei/v1/visitor_id';
 const WATCH_PAGE_URL = process.env.WATCH_PAGE_URL || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 
 // language aliases so 'english' / 'eng' / 'en' all match the user's 'en'
@@ -394,28 +395,65 @@ async function handleProxy(req, res, u) {
 //
 // The VISIONOS client recipe (from yt-dlp master _base.py, Dec 2026):
 //   1. Seed consent cookies: SOCS=CAI, PREF=hl=en&tz=UTC
-//   2. Warm-up GET /watch?v=ID — scrape visitorData + signatureTimestamp
+//   2. Get visitorData via /youtubei/v1/visitor_id (JSON, more reliable than
+//      HTML scraping from datacenter IPs) or watch-page scrape as fallback
 //   3. POST /youtubei/v1/player (no API key) with VISIONOS context + headers
 //   4. Response has plain adaptive format URLs (no cipher, no PO token)
 
 // Consent cookies required to avoid LOGIN_REQUIRED on the player endpoint.
 const VISIONOS_CONSENT_COOKIE = 'SOCS=CAI; PREF=hl=en&tz=UTC';
 
-// Cache for the watch-page-scraped context (visitorData + signatureTimestamp).
-// visitorData is session-wide; signatureTimestamp is a global constant that
-// changes rarely. Cached for 6h like yt-dlp's session cache.
+// Current signatureTimestamp (Dec 2026). Used if the watch-page scrape fails.
+// This is a global constant that YouTube changes rarely.
+const FALLBACK_SIGNATURE_TIMESTAMP = Number(process.env.SIGNATURE_TIMESTAMP) || 20704;
+
+// Cache for visitorData + signatureTimestamp. Cached for 6h.
 const WATCH_CTX_CACHE = makeCache(CONFIG.VISITOR_DATA_TTL * 1000);
 
+// Fetch visitorData from the InnerTube /visitor_id endpoint (JSON).
+// This is more reliable than scraping the watch page HTML from datacenter IPs.
+async function fetchVisitorDataJson() {
+  try {
+    const body = JSON.stringify({
+      context: {
+        client: {
+          clientName: 'VISIONOS',
+          clientVersion: CONFIG.VISIONOS_CLIENT_VERSION,
+        },
+      },
+    });
+    const res = await fetch(`${VISITOR_ID_BASE}?prettyPrint=false`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': CONFIG.VISIONOS_USER_AGENT,
+        'X-YouTube-Client-Name': '101',
+        'X-YouTube-Client-Version': CONFIG.VISIONOS_CLIENT_VERSION,
+        'Cookie': VISIONOS_CONSENT_COOKIE,
+        'Origin': 'https://www.youtube.com',
+      },
+      body,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`visitor_id HTTP ${res.status}`);
+    const data = await res.json();
+    const vd = data?.responseContext?.visitorData || data?.visitorData;
+    if (!vd) throw new Error('no visitorData in visitor_id response');
+    return vd;
+  } catch (e) {
+    console.warn('[visitor-json] fetch failed:', e.message);
+    return null;
+  }
+}
+
 // Scrape visitorData + signatureTimestamp from the YouTube watch page.
-// Matches yt-dlp's _extract_visitor_data / _extract_signature_timestamp.
+// Fallback if the /visitor_id endpoint fails.
 async function fetchWatchContext() {
   const cached = WATCH_CTX_CACHE.get('watch');
   if (cached) return cached;
 
   try {
-    // Use the configured watch page to bootstrap the session.
-    const watchUrl = WATCH_PAGE_URL;
-    const res = await fetch(watchUrl, {
+    const res = await fetch(WATCH_PAGE_URL, {
       headers: {
         'User-Agent': CONFIG.VISIONOS_USER_AGENT,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -432,21 +470,31 @@ async function fetchWatchContext() {
     if (!res.ok) throw new Error(`watch page HTTP ${res.status}`);
     const html = await res.text();
 
-    // Extract visitorData from ytInitialPlayerResponse or ytcfg.
     const vdMatch = html.match(/"visitorData":"([^"]+)"/);
     const stMatch = html.match(/"signatureTimestamp":(\d+)/);
 
     if (!vdMatch) throw new Error('no visitorData found in watch page');
-    const visitorData = vdMatch[1];
-    const signatureTimestamp = stMatch ? Number(stMatch[1]) : null;
-
-    const ctx = { visitorData, signatureTimestamp };
+    const ctx = { visitorData: vdMatch[1], signatureTimestamp: stMatch ? Number(stMatch[1]) : FALLBACK_SIGNATURE_TIMESTAMP };
     WATCH_CTX_CACHE.set('watch', ctx);
     return ctx;
   } catch (e) {
     console.warn('[watch-ctx] fetch failed:', e.message);
-    return { visitorData: null, signatureTimestamp: null };
+    return { visitorData: null, signatureTimestamp: FALLBACK_SIGNATURE_TIMESTAMP };
   }
+}
+
+// Get visitorData + signatureTimestamp. Tries /visitor_id JSON first,
+// then falls back to watch-page scraping. Always returns a valid context.
+async function getWatchContext() {
+  // Try the JSON visitor_id endpoint first (more reliable from datacenter IPs).
+  const vdJson = await fetchVisitorDataJson();
+  if (vdJson) {
+    const ctx = { visitorData: vdJson, signatureTimestamp: FALLBACK_SIGNATURE_TIMESTAMP };
+    WATCH_CTX_CACHE.set('watch', ctx);
+    return ctx;
+  }
+  // Fall back to watch-page scrape.
+  return fetchWatchContext();
 }
 
 // Call the InnerTube /player endpoint with the VISIONOS client (primary) or
@@ -459,11 +507,11 @@ async function innertubePlayer(videoId, useAndroid = false) {
     : CONFIG.VISIONOS_USER_AGENT;
   const clientId = useAndroid ? '3' : '101';
 
-  // VISIONOS needs visitorData + signatureTimestamp from the watch page.
+  // VISIONOS needs visitorData + signatureTimestamp.
   let visitorData = null;
   let signatureTimestamp = null;
   if (!useAndroid) {
-    const watchCtx = await fetchWatchContext();
+    const watchCtx = await getWatchContext();
     visitorData = watchCtx.visitorData;
     signatureTimestamp = watchCtx.signatureTimestamp;
   }
@@ -500,7 +548,13 @@ async function innertubePlayer(videoId, useAndroid = false) {
     signal: AbortSignal.timeout(CONFIG.INNERTUBE_TIMEOUT),
   });
   if (!res.ok) throw new Error(`innertube HTTP ${res.status}`);
-  return res.json();
+  const data = await res.json();
+  // Log playability status for diagnostics.
+  const status = data?.playabilityStatus?.status;
+  if (status && status !== 'OK') {
+    console.warn(`[innertube] ${videoId}: playability=${status}, reason=${data?.playabilityStatus?.reason || data?.playabilityStatus?.message || 'unknown'}`);
+  }
+  return data;
 }
 
 // Extract playable video+audio stream URLs from streamingData.
