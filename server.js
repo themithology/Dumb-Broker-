@@ -849,7 +849,9 @@ async function handleManifest(req, res, u, key) {
     return send(res, 502, { error: 'no playable video or audio streams found (SABR-only or blocked)', key });
   }
 
-  const proto = req.headers['x-forwarded-proto'] || u.protocol;
+  // Normalize protocol — X-Forwarded-Proto sends "https" (no colon), but
+  // u.protocol is "https:" (with colon). Ensure the colon is present.
+  const proto = (req.headers['x-forwarded-proto'] || u.protocol).replace(/\/$/, '') + ':';
   const origin = `${proto}//${u.host}`;
   const mpd = buildDashMpd(video, audio, origin);
   RESP_CACHE.set(cacheKey, mpd);
@@ -901,7 +903,9 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   // server's IP is never involved in video delivery. This bypasses YouTube's
   // datacenter-IP bot gate entirely (confirmed by Vela #81, movie-aggregator
   // PR #6, home-streamer PR #7, Dec 2026).
-  const proto = req.headers['x-forwarded-proto'] || u.protocol;
+  // Normalize protocol — X-Forwarded-Proto sends "https" (no colon), but
+  // u.protocol is "https:" (with colon). Ensure the colon is present.
+  const proto = (req.headers['x-forwarded-proto'] || u.protocol).replace(/\/$/, '') + ':';
   const origin = `${proto}//${u.host}`;
   // Pick the best trailer: first official Trailer-type result.
   const best = trailers.find((t) => t.type === 'Trailer') || trailers[0];
