@@ -893,27 +893,52 @@ async function handleTrailers(req, res, u, id, kindFilter) {
     return send(res, 404, { error: 'no trailers found', id });
   }
 
-  // Find the best playable trailer (probe each until one resolves).
+  // The player page uses YouTube's embed iframe, so video playback works
+  // from ANY server IP (YouTube blocks anonymous InnerTube from datacenter
+  // IPs, but the browser fetches video directly from YouTube's CDN).
+  // InnerTube stream resolution is best-effort: if it succeeds we return
+  // DASH manifest URLs as an optional direct-stream path. If it fails
+  // (LOGIN_REQUIRED on CI/datacenter IPs), the embed player still works.
   const origin = `${u.protocol}//${u.host}`;
   let best = null;
   let bestStream = null;
+
+  // Pick the best trailer: first official Trailer-type result.
+  best = trailers.find((t) => t.type === 'Trailer') || trailers[0];
+
+  // Best-effort: try to resolve stream info via InnerTube for the DASH path.
   for (const t of trailers) {
-    const resolved = await resolvePlayable(t.key);
-    if (!resolved) continue;
-    const { response } = resolved;
-    const { video, audio } = extractStreams(response.streamingData);
-    if (video || audio) {
-      best = t;
-      bestStream = {
-        key: t.key,
-        client: resolved.client,
-        video: video ? { itag: video.itag, width: video.width, height: video.height, vcodec: video.vcodec } : null,
-        audio: audio ? { itag: audio.itag, acodec: audio.acodec } : null,
-        stream_url: `${origin}/y/${t.key}`,
-        player_url: `${origin}/p/${t.key}`,
-      };
-      break;
+    try {
+      const resolved = await resolvePlayable(t.key);
+      if (!resolved) continue;
+      const { response } = resolved;
+      const { video, audio } = extractStreams(response.streamingData);
+      if (video || audio) {
+        bestStream = {
+          key: t.key,
+          client: resolved.client,
+          video: video ? { itag: video.itag, width: video.width, height: video.height, vcodec: video.vcodec } : null,
+          audio: audio ? { itag: audio.itag, acodec: audio.acodec } : null,
+          stream_url: `${origin}/y/${t.key}`,
+          player_url: `${origin}/p/${t.key}`,
+        };
+        if (t.key === best.key) break;
+      }
+    } catch (e) {
+      // InnerTube blocked — continue, embed player still works.
     }
+  }
+
+  // Always provide player_url for the embed player, even without stream info.
+  if (!bestStream) {
+    bestStream = {
+      key: best.key,
+      client: null,
+      video: null,
+      audio: null,
+      stream_url: null,
+      player_url: `${origin}/p/${best.key}`,
+    };
   }
 
   const body = JSON.stringify({
@@ -930,7 +955,11 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   return send(res, 200, body);
 }
 
-// GET /p/:key — built-in "just play" player page (dash.js).
+// GET /p/:key — built-in "just play" player page (YouTube embed).
+// Uses YouTube's embed iframe so the browser plays the video directly from
+// YouTube's CDN. This works from ANY server IP (including datacenter/CI IPs
+// that YouTube blocks for anonymous InnerTube requests) because the video
+// bytes are fetched by the viewer's browser, not the server.
 function playerHtml(key) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -938,30 +967,22 @@ function playerHtml(key) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trailer Player</title>
-<link rel="stylesheet" href="https://dashjs.org/latest/dash.all.min.css">
-<script src="https://dashjs.org/latest/dash.all.min.js"></script>
 <style>
-body{margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh}
-video{max-width:100%;max-height:100vh;width:auto;height:auto}
+body{margin:0;background:#000;overflow:hidden}
+.embed-wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+.embed-wrap iframe{width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
-<video id="v" controls autoplay muted playsinline></video>
-<script>
-(async function(){
-  var v = document.getElementById('v');
-  var url = location.pathname.replace(/\\/p\\/?/, '/y/') + location.search;
-  try {
-    var player = dashjs.MediaPlayer().create();
-    player.initialize(v, url, true);
-    player.on('error', function(e){ console.error('dash error', e); });
-  } catch(e) {
-    // Fallback: direct video src (works for muxed streams).
-    v.src = url;
-    v.play();
-  }
-})();
-</script>
+<div class="embed-wrap">
+  <iframe
+    src="https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0&modestbranding=1"
+    title="Trailer"
+    allow="autoplay; encrypted-media; picture-in-picture"
+    allowfullscreen
+    referrerpolicy="strict-origin-when-cross-origin">
+  </iframe>
+</div>
 </body>
 </html>`;
 }

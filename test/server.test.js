@@ -220,9 +220,9 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   const r = await fetch(`http://127.0.0.1:${srv.port}/p/dQw4w9WgXcQ`);
   assert.equal(r.status, 200);
   const html = await r.text();
-  assert.match(html, /dashjs/, 'loads dash.js');
-  assert.match(html, /id="v"/, 'has video element');
-  assert.match(html, /\/y\//, 'references the manifest URL path');
+  assert.match(html, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/, 'embeds YouTube iframe');
+  assert.match(html, /iframe/, 'has iframe element');
+  assert.match(html, /autoplay=1/, 'autoplay enabled');
 });
 
 test('GET /t/:id returns trailer list with stream + player URLs', async (t) => {
