@@ -127,7 +127,7 @@ jobs:
 
           # Direct yt-dlp test inside container — bypasses server, tests raw yt-dlp
           echo "=== Direct yt-dlp download test ==="
-          timeout 90 docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-retries --impersonate chrome --sleep-requests 1 --socket-timeout 15 --proxy socks5://127.0.0.1:40000 -f 18/22/160/best -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -20' 2>&1
+          timeout 90 docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --impersonate chrome --sleep-requests 1 --socket-timeout 15 --proxy socks5://127.0.0.1:40000 -f 18/22/160/best -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -20' 2>&1
           echo ""
           echo "=== yt-dlp test result ==="
           docker exec ptero-test bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
@@ -143,7 +143,7 @@ jobs:
               echo "=== STREAMING TEST ==="
               echo "status: $STREAM_STATUS, size: $STREAM_SIZE, type: $STREAM_TYPE"
               echo "=== DIRECT YT-DLP TEST ==="
-              timeout 90 docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --no-retries --impersonate chrome --sleep-requests 1 --socket-timeout 15 --proxy socks5://127.0.0.1:40000 -f 18/22/160/best -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -30' 2>&1 || echo "(direct yt-dlp test timed out or failed)"
+              timeout 90 docker exec ptero-test bash -c '/home/container/deps/yt-dlp --no-playlist --no-warnings --impersonate chrome --sleep-requests 1 --socket-timeout 15 --proxy socks5://127.0.0.1:40000 -f 18/22/160/best -o /tmp/ytdlp-test.mp4 https://www.youtube.com/watch?v=dfeUzm6KF4g 2>&1 | tail -30' 2>&1 || echo "(direct yt-dlp test timed out or failed)"
               echo "=== YT-DLP RESULT ==="
               docker exec ptero-test bash -c 'ls -la /tmp/ytdlp-test.mp4 2>&1; head -c 16 /tmp/ytdlp-test.mp4 2>&1 | xxd | head -2' 2>&1
               echo "=== SERVER LOGS ==="

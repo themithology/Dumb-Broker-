@@ -642,9 +642,11 @@ async function ytdlDownload(key) {
     args.push('--proxy', CONFIG.YTDLP_PROXY);
   }
   args.push(url);
-  // Single client: default. Progressive formats don't need client-specific
-  // extraction. WARP handles the IP block, so no bot-check/PO-token issues.
-  const clients = ['default'];
+  // Player clients: "web" properly requests PO-tokens from the bgutil-pot
+  // sidecar, which YouTube requires to download from googlevideo.com on
+  // datacenter/Cloudflare IPs. Without it, googlevideo.com returns 403.
+  // Fall through to web_embedded and default if web fails.
+  const clients = ['web', 'web_embedded', 'default'];
   let lastErr = '';
   for (const client of clients) {
     if (client !== 'default') {
