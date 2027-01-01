@@ -1519,7 +1519,7 @@ const server = http.createServer(async (req, res) => {
     });
   } catch (e) {
     console.error('request failed', e);
-    return send(res, 500, { error: 'internal error' });
+    return send(res, 500, { error: 'internal error', detail: e.message || String(e), stack: e.stack?.split('\n').slice(0, 3).join(' | ') });
   }
 });
 
