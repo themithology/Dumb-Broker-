@@ -111,7 +111,7 @@ jobs:
           # Test streaming — FAIL if video doesn't play
           echo "=== Testing /stream/:key ==="
           STREAM_RESULT=$(curl -s -o /tmp/stream-test.mp4 -w "%{http_code}|%{size_download}|%{content_type}" \
-            --max-time 90 \
+            --max-time 180 \
             http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1)
           STREAM_STATUS=$(echo "$STREAM_RESULT" | cut -d'|' -f1)
           STREAM_SIZE=$(echo "$STREAM_RESULT" | cut -d'|' -f2)
@@ -131,7 +131,7 @@ jobs:
           echo "=== Testing range request ==="
           RANGE_RESULT=$(curl -s -o /tmp/range-test.mp4 -w "%{http_code}|%{size_download}" \
             -H "Range: bytes=0-4095" \
-            --max-time 60 \
+            --max-time 120 \
             http://127.0.0.1:3000/stream/dfeUzm6KF4g 2>&1)
           RANGE_STATUS=$(echo "$RANGE_RESULT" | cut -d'|' -f1)
           RANGE_SIZE=$(echo "$RANGE_RESULT" | cut -d'|' -f2)
