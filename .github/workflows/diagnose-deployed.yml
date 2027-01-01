@@ -8,32 +8,30 @@ jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
       issues: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Hit endpoints and create issue (single step)
+      - name: Hit deployed endpoints and create issue
         run: |
-          {
-            echo "=== /p/dfeUzm6KF4g ==="
-            curl -s -w "\nHTTP_CODE:%{http_code}" \
-              -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/p/dfeUzm6KF4g 2>&1 || echo "CURL_FAILED:$?"
-            echo ""
-            echo "=== /formats/dfeUzm6KF4g ==="
-            curl -s -w "\nHTTP_CODE:%{http_code}" \
-              -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 3000 || echo "CURL_FAILED:$?"
-            echo ""
-            echo "=== /diagnose ==="
-            curl -s -w "\nHTTP_CODE:%{http_code}" \
-              -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?"
-          } > diagnose-results.txt
+          P_RESULT=$(curl -s -w "\nHTTP_CODE:%{http_code}" \
+            -H "User-Agent: Mozilla/5.0" \
+            https://subss.theogpiratebot.to/p/dfeUzm6KF4g 2>&1 || echo "CURL_FAILED:$?")
 
-          BODY=$(cat diagnose-results.txt)
+          F_RESULT=$(curl -s -w "\nHTTP_CODE:%{http_code}" \
+            -H "User-Agent: Mozilla/5.0" \
+            https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 3000 || echo "CURL_FAILED:$?")
+
+          D_RESULT=$(curl -s -w "\nHTTP_CODE:%{http_code}" \
+            -H "User-Agent: Mozilla/5.0" \
+            https://subss.theogpiratebot.to/diagnose 2>&1 || echo "CURL_FAILED:$?")
+
           gh issue create \
-            --title "[diagnose-deployed] Results $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --body "$BODY"
+            --title "[diagnose-deployed] $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --body "=== /p/dfeUzm6KF4g ===
+${P_RESULT}
+
+=== /formats/dfeUzm6KF4g ===
+${F_RESULT}
+
+=== /diagnose ===
+${D_RESULT}"
           exit 0
