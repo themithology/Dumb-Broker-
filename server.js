@@ -100,6 +100,15 @@ async function downloadYtDlp() {
   download();
 }
 
+// Track the download promise so handlers can wait for yt-dlp to be ready.
+let ytDlpReadyPromise = null;
+function ensureYtDlp() {
+  if (!ytDlpReadyPromise) {
+    ytDlpReadyPromise = downloadYtDlp().catch(() => {});
+  }
+  return ytDlpReadyPromise;
+}
+
 // --------------------------------------------------------------------------
 // Config (all from environment; nothing deployment-specific is hardcoded)
 // --------------------------------------------------------------------------
@@ -1049,6 +1058,7 @@ async function handleFormats(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
   try {
+    await ensureYtDlp();
     const info = await getInfo(url, ['--no-playlist']);
 
     const formats = [];
@@ -1100,6 +1110,7 @@ async function handleStream(req, res, u, key) {
   }
 
   try {
+    await ensureYtDlp();
     // Resolve the video info with the desired format
     const info = await getInfo(url, ['-f', formatExpr, '--no-playlist']);
 
@@ -1342,7 +1353,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 // Download yt-dlp binary in the background if missing, start server immediately.
-downloadYtDlp(); // fire-and-forget — server starts without waiting
+ensureYtDlp(); // fire-and-forget — server starts without waiting
 
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   console.log(`subtitles-api listening on ${CONFIG.HOST}:${CONFIG.PORT}`);
