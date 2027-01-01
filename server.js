@@ -59,6 +59,21 @@ async function downloadYtDlp() {
     return;
   }
 
+  // Binary exists but not executable — fix permissions
+  if (fs.existsSync(binPath)) {
+    try {
+      fs.chmodSync(binPath, 0o755);
+      const check2 = spawnSync(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      if (check2.status === 0) {
+        const ver = (check2.stdout || '').toString().trim();
+        console.log(`[yt-dlp] Permissions fixed, binary ready (v${ver})`);
+        return;
+      }
+    } catch {
+      // continue to download
+    }
+  }
+
   console.log(`[yt-dlp] Binary missing, downloading for ${platform()}/${arch()}...`);
   const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
 

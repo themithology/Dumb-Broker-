@@ -43,6 +43,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Install yt-dlp (CI fallback — server auto-downloads on Pterodactyl)
+        run: pip install --break-system-packages yt-dlp
       - name: Run live trailer streaming test
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
