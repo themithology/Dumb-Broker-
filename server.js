@@ -82,7 +82,7 @@ const CONFIG = {
   // WARP (free, YouTube doesn't block Cloudflare IPs) or a residential
   // proxy. Example: socks5://127.0.0.1:1080 (wireproxy/WARP) or
   // http://user:pass@host:port (residential proxy). Leave empty for no proxy.
-  YTDLP_PROXY: process.env.YTDLP_PROXY || 'socks5://127.0.0.1:40000',
+  YTDLP_PROXY: process.env.YTDLP_PROXY !== undefined ? process.env.YTDLP_PROXY : 'socks5://127.0.0.1:40000',
   // ---- WARP (userspace WireGuard via wgcf + wireproxy) ----
   // No root, no systemd, no D-Bus required. wgcf registers a free
   // Cloudflare WARP account and generates a WireGuard config; wireproxy
