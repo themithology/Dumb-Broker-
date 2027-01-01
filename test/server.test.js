@@ -227,6 +227,22 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   assert.match(html, /trailer-btn/, 'has trailer picker buttons');
 });
 
+test('GET /p/m/:id redirects to player page with resolved trailer key', async (t) => {
+  const tmdb = await startMockTmdb();
+  const env = {
+    PORT: '4114',
+    TMDB_API_KEY: 'test',
+    TMDB_API_BASE: `http://127.0.0.1:${tmdb.port}`,
+    UPSTREAM_BASE: 'http://127.0.0.1:1',
+  };
+  const srv = await startServer(env);
+  t.after(() => { srv.proc.kill(); tmdb.server.close(); });
+
+  const r = await fetch(`http://127.0.0.1:${srv.port}/p/m/550`, { redirect: 'manual' });
+  assert.equal(r.status, 302, 'redirects to player');
+  assert.equal(r.headers.get('location'), '/p/dQw4w9WgXcQ', 'redirects to best trailer key');
+});
+
 test('GET /t/:id returns trailer list with player URLs', async (t) => {
   const tmdb = await startMockTmdb();
   const env = {

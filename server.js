@@ -1200,6 +1200,10 @@ li{margin:6px 0} a{color:#0066cc}
 <ul>
   <li><code>GET /m/:id</code> — movie subtitles (TMDB or IMDb id)</li>
   <li><code>GET /s/:id/:season/:episode</code> — episode subtitles</li>
+  <li><code>GET /t/:id</code> — trailer list + best trailer info</li>
+  <li><code>GET /p/:key</code> — raw video player (YouTube key)</li>
+  <li><code>GET /p/m/:id</code> — redirect to player by TMDB movie id</li>
+  <li><code>GET /p/s/:id</code> — redirect to player by TMDB series id</li>
   <li><code>GET /d?u=URL</code> — download proxy (SSRF-guarded)</li>
   <li><code>GET /health</code> — health check</li>
 </ul>
@@ -1248,6 +1252,38 @@ const server = http.createServer(async (req, res) => {
     // /y?u= — segment proxy (YouTube/GoogleVideo only)
     if (p === '/y') return handleSegment(req, res, u);
 
+    // /p/m/:id — resolve TMDB movie id → best trailer key → redirect to player
+    m = p.match(/^\/p\/m\/((?:tt\d+)|\d+)\/?$/);
+    if (m) {
+      const ids = await resolveTmdbIds(m[1], 'movie');
+      for (const { tmdbId, kind } of ids) {
+        const keys = await fetchTrailerKeys(tmdbId, kind);
+        const best = keys.find((v) => v.type === 'Trailer') || keys[0];
+        if (best) {
+          res.writeHead(302, { Location: `/p/${best.key}` });
+          res.end();
+          return;
+        }
+      }
+      return send(res, 404, { error: 'no trailer found for movie', id: m[1] });
+    }
+
+    // /p/s/:id — resolve TMDB series id → best trailer key → redirect to player
+    m = p.match(/^\/p\/s\/((?:tt\d+)|\d+)\/?$/);
+    if (m) {
+      const ids = await resolveTmdbIds(m[1], 'series');
+      for (const { tmdbId, kind } of ids) {
+        const keys = await fetchTrailerKeys(tmdbId, kind);
+        const best = keys.find((v) => v.type === 'Trailer') || keys[0];
+        if (best) {
+          res.writeHead(302, { Location: `/p/${best.key}` });
+          res.end();
+          return;
+        }
+      }
+      return send(res, 404, { error: 'no trailer found for series', id: m[1] });
+    }
+
     // /p/:key — player page
     m = p.match(/^\/p\/([A-Za-z0-9_-]{11})\/?$/);
     if (m) return send(res, 200, playerHtml(m[1]), 'text/html');
@@ -1260,7 +1296,7 @@ const server = http.createServer(async (req, res) => {
 
     return send(res, 404, {
       error: 'not found',
-      usage: 'GET /m/:id  |  GET /s/:id/:s/:e  |  GET /t/:id  |  GET /y/:key  |  GET /p/:key  |  GET /d?u=URL  |  GET /health',
+      usage: 'GET /m/:id  |  GET /s/:id/:s/:e  |  GET /t/:id  |  GET /y/:key  |  GET /p/:key  |  GET /p/m/:id  |  GET /p/s/:id  |  GET /d?u=URL  |  GET /health',
     });
   } catch (e) {
     console.error('request failed', e);
