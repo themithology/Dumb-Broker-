@@ -1243,7 +1243,7 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 <video id="player" autoplay muted playsinline loop></video>
 <script>
 (function(){
-  var key = location.pathname.replace(/\/p\/?(.+)$/, '$1').split('/')[0];
+    var key = location.pathname.split('/p/')[1] ? location.pathname.split('/p/')[1].split('/')[0] : '';
   var v = document.getElementById('player');
   v.src = '/stream/' + key + '?q=720';
   v.load();
