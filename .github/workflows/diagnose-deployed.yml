@@ -7,12 +7,10 @@ on:
 jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hit deployed endpoints and commit results
+      - name: Hit deployed endpoints and save results
         run: |
           set +e
           BUST=$(date +%s%N)
@@ -20,11 +18,11 @@ jobs:
           NONCE="bcs-${BUST}"
           SERIES_ID=60059
 
+          OUTFILE=/tmp/diagnose-results.txt
           {
             echo "UNIQUE_NONCE: $NONCE"
             echo "Run: $TS"
             echo "Series: Better Call Saul (TMDB: $SERIES_ID)"
-            echo "Nonce: $NONCE"
             echo ""
 
             echo "=== /t/$SERIES_ID ==="
@@ -79,11 +77,7 @@ jobs:
             else
               echo "No trailer found for Better Call Saul"
             fi
-          } > diagnose-results.txt
+          } > "$OUTFILE"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -B diagnose-results
-          git add diagnose-results.txt
-          git commit --allow-empty -m "diagnose: $TS BCS nonce=$NONCE"
-          git push origin diagnose-results --force
+          # Upload results as a gist — simplest reliable way to read output
+          gh gist create --file diagnose-results.txt --description "Diagnose $TS BCS" --public
