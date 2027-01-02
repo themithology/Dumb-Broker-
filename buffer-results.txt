@@ -1,38 +1,38 @@
-UNIQUE_NONCE: buffer-2027-01-02T11:28:42.961Z
-Run: 2027-01-02T11:28:42.961Z
+UNIQUE_NONCE: buffer-2027-01-02T11:44:04.145Z
+Run: 2027-01-02T11:44:04.145Z
 Series: Better Call Saul (TMDB: 60059)
 Test key: HN4oydykJFc
 
 === 512KB ===
-HTTP: 206  SIZE: 524288  TIME: 1.091372
-SPEED: 469.13 KB/s
+HTTP: 206  SIZE: 524288  TIME: 8.023239
+SPEED: 63.81 KB/s
 
 === 1MB ===
-HTTP: 206  SIZE: 1048576  TIME: 1.115431
-SPEED: 918.03 KB/s
+HTTP: 206  SIZE: 1048576  TIME: 1.199782
+SPEED: 853.48 KB/s
 
 === 2MB ===
-HTTP: 206  SIZE: 2097152  TIME: 0.438424
-SPEED: 4671.27 KB/s
+HTTP: 206  SIZE: 2097152  TIME: 1.260223
+SPEED: 1625.10 KB/s
 
 === 4MB (full file) ===
-HTTP: 206  SIZE: 4156872  TIME: 1.193716
-SPEED: 3400.67 KB/s
+HTTP: 206  SIZE: 4156872  TIME: 6.612136
+SPEED: 613.93 KB/s
 
 === 360p 1MB ===
-HTTP: 206  SIZE: 1048576  TIME: 0.320529
-SPEED: 3194.71 KB/s
+HTTP: 206  SIZE: 1048576  TIME: 1.147858
+SPEED: 892.09 KB/s
 
 === Headers ===
 HTTP/2 206 
-date: Sat, 02 Jan 2027 11:28:48 GMT
+date: Sat, 02 Jan 2027 11:44:24 GMT
 content-type: video/mp4
 content-length: 1024
 server: cloudflare
 access-control-allow-origin: *
 cache-control: no-store, no-cache, must-revalidate
-content-range: bytes 0-1023/4156872
 accept-ranges: bytes
+content-range: bytes 0-1023/1024
 cf-cache-status: DYNAMIC
-report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=6VJUDyORkS8Oshhht3cH2Qorwzhvv0qQ%2B45QeP9Ntl7mVsIAkkpKKj5ZMigmqRPi02e6nzg04V6yQYy%2FJoSB92zhEBYRTZLxxIdHfrz0ehmQvFnYh08gqC0mWM%2Bk1tG8iClX%2BLsUFBxFXg%3D%3D"}]}
+report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=XO6U1hnvpiQlKT9zObpYh8%2BLNepHg7CU7ialQMUZtooww%2BkQPS%2BHIV1dWaMZNxFc1w1h46eeB1GaJJvLgt504cXvOeDCFQ99rGXNr8zH87leCKJRvg5AwVoTpqWEUKM0SsoNHbaQ%2FPpyfQ%3D%3D"}]}
 nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
