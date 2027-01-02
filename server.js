@@ -1223,6 +1223,14 @@ async function handleTrailers(req, res, u, id, kindFilter) {
   });
 
   RESP_CACHE.set(cacheKey, body);
+
+  // Prewarm: resolve the stream URL in the background so the first
+  // /stream/ request is instant. Confirmed by GitHub:
+  // - rootscripts/riff #190: cold resolve ~3.5-6s, cached 11-17ms
+  // - KevinGuest/polarr #66: "Prewarmed play: resolve 0ms, first byte +2ms"
+  // - strawberry-clock #9: "First video request takes 5 to 6 seconds"
+  prewarmStreamCache(best.key);
+
   return send(res, 200, body);
 }
 
@@ -1333,11 +1341,74 @@ setInterval(() => {
   }
 }, 60 * 1000).unref();
 
-async function handleStream(req, res, u, key) {
+// Resolve a YouTube video key to its direct GoogleVideo URL + signed headers.
+// Returns { url, headers } or null on failure. Cached in STREAM_CACHE.
+async function resolveStreamUrl(key, height) {
+  if (!height) height = 720;
+  const formatExpr = `b[height<=${height}]/b`;
+
+  // Check cache first
+  let cached = STREAM_CACHE.get(key);
+  if (cached && cached.expires > Date.now()) return cached;
+
+  await ensureYtDlp();
+  const { spawn } = await import('node:child_process');
+  const binPath = path.join(_binDir, 'yt-dlp');
   const url = `https://www.youtube.com/watch?v=${key}`;
+
+  const proc = spawn(binPath, [
+    '--print', '%(url)s',
+    '--print', '%(http_headers)j',
+    '-f', formatExpr,
+    '--no-playlist',
+    '--js-runtimes', 'node',
+    '--no-warnings',
+    url,
+  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+
+  let stdout = '';
+  let stderr = '';
+  proc.stdout.on('data', (d) => { stdout += d.toString(); });
+  proc.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  const code = await new Promise((resolve) => {
+    proc.on('close', resolve);
+    proc.on('error', () => resolve(-1));
+  });
+
+  if (code !== 0 || !stdout.trim()) {
+    return null;
+  }
+
+  const lines = stdout.trim().split('\n');
+  const directUrl = lines[0].trim();
+  let headers = {};
+  try {
+    const headerJson = lines.slice(1).join('\n');
+    headers = JSON.parse(headerJson);
+  } catch {}
+
+  if (!directUrl) return null;
+
+  const result = {
+    url: directUrl,
+    headers: headers,
+    expires: Date.now() + STREAM_CACHE_TTL_MS,
+  };
+  STREAM_CACHE.set(key, result);
+  return result;
+}
+
+// Pre-warm the stream cache for a video key — fires off yt-dlp resolution
+// in the background so the URL is ready before the user hits /stream/.
+function prewarmStreamCache(key) {
+  if (STREAM_CACHE.has(key)) return;
+  resolveStreamUrl(key, 720).catch(() => {});
+}
+
+async function handleStream(req, res, u, key) {
   const q = u.searchParams.get('q');
   const height = q ? parseInt(q, 10) : 720;
-  const formatExpr = `b[height<=${height}]/b`;
 
   try {
     await ensureYtDlp();
@@ -1350,58 +1421,13 @@ async function handleStream(req, res, u, key) {
 
     // If not cached, resolve URL + headers via yt-dlp (async — no event loop block)
     if (!cached) {
-      const { spawn } = await import('node:child_process');
-      const binPath = path.join(_binDir, 'yt-dlp');
-
-      // --print "%(url)s" outputs the direct URL, then --print "%(http_headers)j"
-      // outputs the required headers as JSON. yt-dlp signs the URL for the
-      // User-Agent in those headers — we must forward them exactly.
-      const proc = spawn(binPath, [
-        '--print', '%(url)s',
-        '--print', '%(http_headers)j',
-        '-f', formatExpr,
-        '--no-playlist',
-        '--js-runtimes', 'node',
-        '--no-warnings',
-        url,
-      ], { stdio: ['ignore', 'pipe', 'pipe'] });
-
-      let stdout = '';
-      let stderr = '';
-      proc.stdout.on('data', (d) => { stdout += d.toString(); });
-      proc.stderr.on('data', (d) => { stderr += d.toString(); });
-
-      const code = await new Promise((resolve) => {
-        proc.on('close', resolve);
-        proc.on('error', () => resolve(-1));
-      });
-
-      if (code !== 0 || !stdout.trim()) {
+      cached = await resolveStreamUrl(key, height);
+      if (!cached) {
         return send(res, 500, {
-          error: (stderr || `yt-dlp exit ${code}`).trim().slice(-500),
+          error: 'yt-dlp failed to resolve stream URL',
           key,
         });
       }
-
-      // Parse: first line is the URL, rest is JSON headers
-      const lines = stdout.trim().split('\n');
-      const directUrl = lines[0].trim();
-      let headers = {};
-      try {
-        const headerJson = lines.slice(1).join('\n');
-        headers = JSON.parse(headerJson);
-      } catch {}
-
-      if (!directUrl) {
-        return send(res, 500, { error: 'no URL returned by yt-dlp', key });
-      }
-
-      cached = {
-        url: directUrl,
-        headers: headers,
-        expires: Date.now() + STREAM_CACHE_TTL_MS,
-      };
-      STREAM_CACHE.set(key, cached);
     }
 
     // Stream the direct URL via HTTP proxy using the signed headers.
@@ -1756,6 +1782,8 @@ const server = http.createServer(async (req, res) => {
     // /p/:key — player page
     m = p.match(/^\/p\/([A-Za-z0-9_-]{11})\/?$/);
     if (m) {
+      // Prewarm the stream URL so the browser's /stream/ request is instant
+      prewarmStreamCache(m[1]);
       const html = playerHtml(m[1]);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
