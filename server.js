@@ -1298,24 +1298,23 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </html>`;
 }
 
-// GET /stream/:key — stream video via direct URL proxy.
+// GET /stream/:key — stream video via direct URL proxy with signed headers.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
 //
 // ARCHITECTURE (built for scale — hundreds of concurrent requests):
-// 1. Resolve the direct GoogleVideo URL once per video key using yt-dlp
-//    -g (get URL). Cache the URL with a TTL.
-// 2. All subsequent requests for the same key use the cached URL and
-//    stream via a lightweight HTTP proxy (https.get → pipe → res).
-//    No child process, no ffmpeg, minimal CPU/RAM per request.
-// 3. Progressive format (combined video+audio) — no ffmpeg merge needed.
-// 4. Range requests are relayed to GoogleVideo (206 Partial Content).
+// 1. Resolve direct GoogleVideo URL + HTTP headers once per video key using
+//    yt-dlp --print. YouTube's CDN signs the URL for the specific User-Agent
+//    and headers yt-dlp used — forwarding a generic UA causes 403 Forbidden.
+// 2. Cache URL + headers for 30 minutes (in-memory Map, max 500 entries).
+// 3. All subsequent requests stream via https.get → pipe → res using the
+//    cached signed headers. No child process, no ffmpeg, minimal CPU/RAM.
+// 4. Range requests relayed to GoogleVideo (206 Partial Content for seeking).
+// 5. Async spawn for URL resolution — never blocks the event loop.
 //
-// This means 100 concurrent requests for the same video = 1 yt-dlp
-// resolution + 100 lightweight TCP pipes. 100 requests for 100 different
-// videos = 100 yt-dlp resolutions (cached) + 100 TCP pipes.
+// 100 concurrent requests for same video = 1 resolution + 100 TCP pipes.
 
-// --- URL cache: key → { url, expires } ---
+// --- URL + headers cache: key → { url, headers, expires } ---
 const STREAM_CACHE = new Map();
 const STREAM_CACHE_MAX = 500;
 const STREAM_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -1327,7 +1326,6 @@ setInterval(() => {
     if (v.expires < now) STREAM_CACHE.delete(k);
   }
   if (STREAM_CACHE.size > STREAM_CACHE_MAX) {
-    // Delete oldest entries
     const entries = [...STREAM_CACHE.entries()];
     for (let i = 0; i < entries.length - STREAM_CACHE_MAX; i++) {
       STREAM_CACHE.delete(entries[i][0]);
@@ -1344,51 +1342,86 @@ async function handleStream(req, res, u, key) {
   try {
     await ensureYtDlp();
 
-    // Check cache for a resolved direct URL
-    let directUrl = null;
-    const cached = STREAM_CACHE.get(key);
-    if (cached && cached.expires > Date.now()) {
-      directUrl = cached.url;
+    // Check cache for a resolved URL + headers
+    let cached = STREAM_CACHE.get(key);
+    if (!cached || cached.expires < Date.now()) {
+      cached = null;
     }
 
-    // If not cached, resolve via yt-dlp -g (get direct URL)
-    if (!directUrl) {
-      const { spawnSync } = await import('node:child_process');
+    // If not cached, resolve URL + headers via yt-dlp (async — no event loop block)
+    if (!cached) {
+      const { spawn } = await import('node:child_process');
       const binPath = path.join(_binDir, 'yt-dlp');
-      const result = spawnSync(binPath, [
-        '-g',
+
+      // --print "%(url)s" outputs the direct URL, then --print "%(http_headers)j"
+      // outputs the required headers as JSON. yt-dlp signs the URL for the
+      // User-Agent in those headers — we must forward them exactly.
+      const proc = spawn(binPath, [
+        '--print', '%(url)s',
+        '--print', '%(http_headers)j',
         '-f', formatExpr,
         '--no-playlist',
         '--js-runtimes', 'node',
         '--no-warnings',
         url,
-      ], { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
+      ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
-      if (result.status === 0 && result.stdout && result.stdout.trim()) {
-        directUrl = result.stdout.trim();
-        STREAM_CACHE.set(key, { url: directUrl, expires: Date.now() + STREAM_CACHE_TTL_MS });
-      } else {
+      let stdout = '';
+      let stderr = '';
+      proc.stdout.on('data', (d) => { stdout += d.toString(); });
+      proc.stderr.on('data', (d) => { stderr += d.toString(); });
+
+      const code = await new Promise((resolve) => {
+        proc.on('close', resolve);
+        proc.on('error', () => resolve(-1));
+      });
+
+      if (code !== 0 || !stdout.trim()) {
         return send(res, 500, {
-          error: (result.stderr || result.stdout || `yt-dlp exit ${result.status}`).trim().slice(-500),
+          error: (stderr || `yt-dlp exit ${code}`).trim().slice(-500),
           key,
         });
       }
+
+      // Parse: first line is the URL, rest is JSON headers
+      const lines = stdout.trim().split('\n');
+      const directUrl = lines[0].trim();
+      let headers = {};
+      try {
+        const headerJson = lines.slice(1).join('\n');
+        headers = JSON.parse(headerJson);
+      } catch {}
+
+      if (!directUrl) {
+        return send(res, 500, { error: 'no URL returned by yt-dlp', key });
+      }
+
+      cached = {
+        url: directUrl,
+        headers: headers,
+        expires: Date.now() + STREAM_CACHE_TTL_MS,
+      };
+      STREAM_CACHE.set(key, cached);
     }
 
-    // Stream the direct URL via lightweight HTTP proxy.
-    // No child process — just pipe bytes from GoogleVideo to the client.
+    // Stream the direct URL via lightweight HTTP proxy using the signed headers.
     const https = await import('node:https');
 
-    const proxyHeaders = {
-      'User-Agent': UA,
-      'Accept': '*/*',
-    };
+    // Build proxy headers from the cached signed headers.
+    // These are the EXACT headers yt-dlp used — YouTube's CDN requires them.
+    const proxyHeaders = { ...cached.headers };
     // Relay Range header for seeking
     if (req.headers.range) {
       proxyHeaders['Range'] = req.headers.range;
     }
 
-    const upstreamReq = https.get(directUrl, { headers: proxyHeaders }, (upRes) => {
+    const upstreamReq = https.get(cached.url, { headers: proxyHeaders }, (upRes) => {
+      // If GoogleVideo returns 403 (URL expired or headers mismatch),
+      // clear the cache so the next request re-resolves.
+      if (upRes.statusCode === 403 || upRes.statusCode === 404 || upRes.statusCode === 410) {
+        STREAM_CACHE.delete(key);
+      }
+
       // Relay status code and relevant headers
       const relayHeaders = {
         'Content-Type': upRes.headers['content-type'] || 'video/mp4',
@@ -1396,7 +1429,6 @@ async function handleStream(req, res, u, key) {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
         'Connection': 'keep-alive',
       };
-      // Relay Range-related headers
       if (upRes.headers['content-range']) relayHeaders['Content-Range'] = upRes.headers['content-range'];
       if (upRes.headers['content-length']) relayHeaders['Content-Length'] = upRes.headers['content-length'];
       if (upRes.headers['accept-ranges']) relayHeaders['Accept-Ranges'] = upRes.headers['accept-ranges'];
