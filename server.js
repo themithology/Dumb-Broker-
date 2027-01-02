@@ -1325,16 +1325,36 @@ async function handleStream(req, res, u, key) {
   try {
     await ensureYtDlp();
 
-    // Check ffmpeg is available for merging.
+    // Check ffmpeg is available for merging. Check both the auto-downloaded
+    // binary (node_modules/.bin/ffmpeg) and the system PATH.
     const { spawnSync } = await import('node:child_process');
-    const ffmpegPath = path.join(_binDir, 'ffmpeg');
-    const ffCheck = spawnSync(ffmpegPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-    if (ffCheck.status !== 0) {
+    const localFfmpeg = path.join(_binDir, 'ffmpeg');
+    let ffmpegPath = null;
+
+    const localCheck = spawnSync(localFfmpeg, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+    if (localCheck.status === 0) {
+      ffmpegPath = localFfmpeg;
+    } else {
+      // Check system PATH.
+      const sysCheck = spawnSync('ffmpeg', ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+      if (sysCheck.status === 0) {
+        ffmpegPath = 'ffmpeg';
+      }
+    }
+
+    if (!ffmpegPath) {
       // ffmpeg not ready yet — try waiting briefly, then error if still missing.
       await new Promise(r => setTimeout(r, 5000));
-      const ffCheck2 = spawnSync(ffmpegPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-      if (ffCheck2.status !== 0) {
-        return send(res, 500, { error: 'ffmpeg not available — required for merging DASH streams. Check server logs for ffmpeg download status.', key });
+      const retryLocal = spawnSync(localFfmpeg, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+      if (retryLocal.status === 0) {
+        ffmpegPath = localFfmpeg;
+      } else {
+        const retrySys = spawnSync('ffmpeg', ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+        if (retrySys.status === 0) {
+          ffmpegPath = 'ffmpeg';
+        } else {
+          return send(res, 500, { error: 'ffmpeg not available — required for merging DASH streams. Check server logs for ffmpeg download status.', key });
+        }
       }
     }
 
@@ -1351,7 +1371,7 @@ async function handleStream(req, res, u, key) {
       '--no-playlist',
       '--js-runtimes', 'node',
       '--no-warnings',
-      '--ffmpeg-location', _binDir,
+      '--ffmpeg-location', ffmpegPath,
       url,
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
