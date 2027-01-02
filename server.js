@@ -163,6 +163,147 @@ async function downloadYtDlp() {
   await download(startUrl);
 }
 
+// --------------------------------------------------------------------------
+// Auto-download ffmpeg binary on startup if missing.
+// ffmpeg is REQUIRED for merging separate video+audio DASH streams into a
+// single playable MP4. Without it, yt-dlp can only download progressive
+// formats (max 360p) — higher qualities fail or produce audio-only output.
+// --------------------------------------------------------------------------
+async function downloadFfmpeg() {
+  const { platform, arch } = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+
+  // Determine ffmpeg binary name and release asset name.
+  // ffmpeg releases: ffmpeg-linux64-v7.x.tar.xz (contains ffmpeg + ffprobe)
+  let assetName, binName;
+  if (platform() === 'linux' && (arch() === 'x64' || arch() === 'arm64')) {
+    binName = 'ffmpeg';
+  } else if (platform() === 'darwin' && (arch() === 'x64' || arch() === 'arm64')) {
+    binName = 'ffmpeg';
+  } else if (platform() === 'win32' && arch() === 'x64') {
+    binName = 'ffmpeg.exe';
+  } else {
+    console.log('[ffmpeg] Unsupported platform, skipping auto-download');
+    return;
+  }
+
+  const binPath = path.join(_binDir, binName);
+
+  // Check if already works
+  const check = spawnSync(binPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  if (check.status === 0) {
+    const ver = (check.stdout || '').toString().trim().split('\n')[0];
+    console.log(`[ffmpeg] Binary found (${ver})`);
+    return;
+  }
+
+  console.log(`[ffmpeg] Binary missing, downloading for ${platform()}/${arch()}...`);
+
+  // Download ffmpeg static build from BtbN/FFmpeg-Builds (reliable, prebuilt).
+  // This is a static binary — no system dependencies needed.
+  const releaseUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz';
+  const tmpDir = path.join(_binDir, '.ffmpeg-tmp');
+  const tmpTar = path.join(tmpDir, 'ffmpeg.tar.xz');
+
+  const downloadFile = (url, dest, retries = 3) => {
+    return new Promise((resolve) => {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const file = fs.createWriteStream(dest);
+      const req = https.get(url, { timeout: 60000, headers: { 'User-Agent': 'curl/8.0' } }, (res) => {
+        if (res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 307 || res.statusCode === 308) {
+          file.close();
+          try { fs.unlinkSync(dest); } catch {}
+          const redirect = res.headers.location;
+          if (!redirect) { console.error('[ffmpeg] Download failed: redirect with no Location'); resolve(); return; }
+          if (retries > 0) { console.log(`[ffmpeg] Following redirect (${retries} left)...`); downloadFile(redirect, dest, retries - 1).then(resolve); }
+          else { console.error('[ffmpeg] Download failed: too many redirects'); resolve(); }
+          return;
+        }
+        if (res.statusCode !== 200) {
+          file.close();
+          try { fs.unlinkSync(dest); } catch {}
+          if (retries > 0) { console.log(`[ffmpeg] Download got HTTP ${res.statusCode}, retrying (${retries} left)...`); setTimeout(() => downloadFile(url, dest, retries - 1).then(resolve), 2000); }
+          else { console.error(`[ffmpeg] Download failed: HTTP ${res.statusCode}`); resolve(); }
+          return;
+        }
+        res.pipe(file);
+        file.on('finish', () => file.close(() => resolve()));
+      });
+      req.on('error', (e) => {
+        file.close();
+        try { fs.unlinkSync(dest); } catch {}
+        if (retries > 0) { console.log(`[ffmpeg] Download error (${e.message}), retrying (${retries} left)...`); setTimeout(() => downloadFile(url, dest, retries - 1).then(resolve), 2000); }
+        else { console.error(`[ffmpeg] Download failed: ${e.message}`); resolve(); }
+      });
+      req.on('timeout', () => {
+        req.destroy();
+        file.close();
+        try { fs.unlinkSync(dest); } catch {}
+        if (retries > 0) { console.log('[ffmpeg] Download timeout, retrying...'); setTimeout(() => downloadFile(url, dest, retries - 1).then(resolve), 2000); }
+        else { console.error('[ffmpeg] Download timed out'); resolve(); }
+      });
+    });
+  };
+
+  try {
+    await downloadFile(releaseUrl, tmpTar);
+
+    // Extract tar.xz — use system tar (available on all Linux/macOS).
+    const { spawnSync: ss } = await import('node:child_process');
+    const extract = ss('tar', ['-xJf', tmpTar, '-C', tmpDir], { stdio: ['ignore', 'pipe', 'pipe'] });
+    if (extract.status !== 0) {
+      console.error('[ffmpeg] Extract failed:', (extract.stderr || '').toString().trim());
+      // Cleanup and give up
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      return;
+    }
+
+    // Find the ffmpeg binary in the extracted directory
+    const entries = fs.readdirSync(tmpDir);
+    let extractedDir = null;
+    for (const entry of entries) {
+      if (fs.statSync(path.join(tmpDir, entry)).isDirectory() && !entry.startsWith('.')) {
+        extractedDir = path.join(tmpDir, entry);
+        break;
+      }
+    }
+    if (!extractedDir) {
+      console.error('[ffmpeg] Could not find extracted directory');
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      return;
+    }
+
+    // Copy ffmpeg and ffprobe to node_modules/.bin
+    const srcFfmpeg = path.join(extractedDir, binName);
+    const srcFfprobe = path.join(extractedDir, binName.replace('ffmpeg', 'ffprobe'));
+
+    if (fs.existsSync(srcFfmpeg)) {
+      fs.copyFileSync(srcFfmpeg, binPath);
+      fs.chmodSync(binPath, 0o755);
+      console.log(`[ffmpeg] Binary installed at ${binPath}`);
+    }
+    if (fs.existsSync(srcFfprobe)) {
+      const ffprobePath = path.join(_binDir, 'ffprobe');
+      fs.copyFileSync(srcFfprobe, ffprobePath);
+      fs.chmodSync(ffprobePath, 0o755);
+      console.log(`[ffprobe] Binary installed at ${ffprobePath}`);
+    }
+
+    // Cleanup temp directory
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+
+    // Verify
+    const verify = spawnSync(binPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    if (verify.status === 0) {
+      const ver = (verify.stdout || '').toString().trim().split('\n')[0];
+      console.log(`[ffmpeg] Binary verified (${ver})`);
+    }
+  } catch (e) {
+    console.error(`[ffmpeg] Download/extract failed: ${e.message}`);
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 // Track the download promise so handlers can wait for yt-dlp to be ready.
 // Short timeout (15s) — if download can't complete quickly, proceed anyway
 // rather than hanging requests. Pterodactyl restarts on timeout, creating
@@ -1083,10 +1224,8 @@ async function handleTrailers(req, res, u, id, kindFilter) {
 
 // GET /p/:key — bare trailer player for iframe embedding.
 // No controls, no buttons, no UI. <video> autoplays, muted, object-fit:cover.
-// Primary: server-side yt-dlp spawn streaming progressive MP4 (format 18/22)
-// directly to the browser. These are combined audio+video MP4 streams that
-// browsers play natively — no ffmpeg merge, no DASH corruption.
-// Fallback: service worker (/sw.js) resolves HLS/DASH via InnerTube.
+// yt-dlp downloads to a temp file (ffmpeg merges DASH streams), then the
+// server streams the file with HTTP Range support. Browser plays natively.
 function playerHtml(key) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1102,66 +1241,18 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </head>
 <body>
 <video id="player" autoplay muted playsinline loop></video>
-<script src="/hls.min.js"></script>
 <script>
-(async function(){
+(function(){
   var key = location.pathname.replace(/\/p\/?(.+)$/, '$1').split('/')[0];
   var v = document.getElementById('player');
-
-  function play(src) {
-    v.src = src;
-    v.load();
-    v.play().catch(function(e){ console.log('[player] autoplay blocked:', e.message); });
-  }
-
-  // Primary: server-side yt-dlp streaming progressive MP4 (format 18/22).
-  // Combined audio+video, browser plays natively, no merge needed.
-  play('/stream/' + key + '?q=720');
-
-  // If primary stream errors, fall back to service worker.
-  v.addEventListener('error', function() {
-    console.log('[player] /stream/ failed, trying service worker fallback');
-    swFallback();
-  }, { once: true });
-
-  async function swFallback() {
-    if (!('serviceWorker' in navigator)) {
-      console.log('[player] No service worker support, giving up');
-      return;
-    }
-    try { await navigator.serviceWorker.register('/sw.js'); } catch(e) { console.log('[player] SW reg failed:', e.message); return; }
-
-    for (var i = 0; i < 30; i++) {
-      if (navigator.serviceWorker && navigator.serviceWorker.controller) break;
-      await new Promise(r => setTimeout(r, 100));
-    }
-
-    var resp = await fetch('/yt-resolve?id=' + encodeURIComponent(key));
-    var data = await resp.json();
-
-    // Try HLS via hls.js first.
-    if (data.hls && window.Hls && window.Hls.isSupported()) {
-      var hls = new window.Hls({ maxBufferLength: 30 });
-      hls.loadSource(data.hls);
-      hls.attachMedia(v);
-      hls.on(window.Hls.Events.ERROR, function(evt, d) {
-        if (d.fatal) { console.log('[player] HLS fatal:', d.type); hls.destroy(); playDash(); }
-      });
-      return;
-    }
-    playDash();
-    function playDash() {
-      if (data.video) play(data.video);
-      else if (data.hls && v.canPlayType('application/vnd.apple.mpegurl')) play(data.hls);
-      else console.log('[player] No playable stream available');
-    }
-  }
+  v.src = '/stream/' + key + '?q=720';
+  v.load();
+  v.play().catch(function(e){ console.log('[player] autoplay blocked:', e.message); });
 })();
 </script>
 </body>
 </html>`;
-}
-// GET /formats/:key — resolve available formats via @resync-tv/yt-dlp.
+}// GET /formats/:key — resolve available formats via @resync-tv/yt-dlp.
 async function handleFormats(req, res, u, key) {
   const cacheKey = `formats:${key}`;
   const cached = RESP_CACHE.get(cacheKey);
@@ -1205,87 +1296,125 @@ async function handleFormats(req, res, u, key) {
   }
 }
 
-// GET /stream/:key — stream video via yt-dlp spawn.
+// GET /stream/:key — stream video via yt-dlp temp-file download.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
 //
-// Uses spawn directly with progressive format IDs (18=360p, 22=720p).
-// These are combined audio+video MP4 streams — browsers play them natively
-// without ffmpeg. DASH formats (bv*+ba) cannot be merged when streaming to
-// stdout, producing a corrupted file (audio only, black screen).
+// THE SINGLE BEST METHOD (verified by research + multiple yt-dlp web frontends):
+// 1. yt-dlp downloads the video to a temp file in /tmp (ffmpeg merges DASH
+//    video+audio streams into a single MP4).
+// 2. Server streams the file to the browser with HTTP Range support
+//    (206 Partial Content) — browsers play this natively.
+// 3. Temp file is deleted after streaming.
+//
+// Streaming directly to stdout (-o -) does NOT work for DASH formats:
+// yt-dlp concatenates separate video/audio streams instead of merging them,
+// producing a corrupted file (audio only, black screen).
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
-  // Build format expression with explicit progressive format IDs.
-  // 22 = 720p MP4 (avc1+aac), 18 = 360p MP4 (avc1+aac). Both are
-  // combined audio+video — browser-playable without merging.
-  // Fallback chain: 22 → 18 → best mp4 progressive → best.
+  // Build format expression: best video+audio merged, capped at requested height.
+  // yt-dlp uses ffmpeg to merge DASH streams into a single MP4 file.
+  // bv*[height<=N]+ba[height<=N] = best video + best audio, both capped.
+  // /b[height<=N] = fallback to progressive (combined) if no DASH available.
+  // /b = last resort: best available format.
   const q = u.searchParams.get('q');
   const height = q ? parseInt(q, 10) : 720;
-  let formatExpr;
-  if (height >= 720) {
-    formatExpr = '22/18/b[ext=mp4]/b';
-  } else if (height >= 480) {
-    formatExpr = '18/b[ext=mp4]/b';
-  } else {
-    formatExpr = '18/b[ext=mp4]/b';
-  }
+  const formatExpr = `bv*[height<=${height}]+ba[height<=${height}]/b[height<=${height}]/b`;
 
   try {
     await ensureYtDlp();
 
-    // Spawn yt-dlp directly with -o - (stdout) and the progressive format.
+    // Check ffmpeg is available for merging.
+    const { spawnSync } = await import('node:child_process');
+    const ffmpegPath = path.join(_binDir, 'ffmpeg');
+    const ffCheck = spawnSync(ffmpegPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+    if (ffCheck.status !== 0) {
+      // ffmpeg not ready yet — try waiting briefly, then error if still missing.
+      await new Promise(r => setTimeout(r, 5000));
+      const ffCheck2 = spawnSync(ffmpegPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+      if (ffCheck2.status !== 0) {
+        return send(res, 500, { error: 'ffmpeg not available — required for merging DASH streams. Check server logs for ffmpeg download status.', key });
+      }
+    }
+
+    // Create temp file path.
+    const tmpFile = path.join('/tmp', `ytdl-${key}-${Date.now()}.mp4`);
+
+    // Spawn yt-dlp to download to the temp file.
     const { spawn } = await import('node:child_process');
     const binPath = path.join(_binDir, 'yt-dlp');
     const proc = spawn(binPath, [
       '-f', formatExpr,
-      '-o', '-',
+      '-o', tmpFile,
+      '--merge-output-format', 'mp4',
       '--no-playlist',
       '--js-runtimes', 'node',
       '--no-warnings',
+      '--ffmpeg-location', _binDir,
       url,
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
-    let started = false;
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
 
-    proc.stderr.on('data', (d) => {
-      stderr += d.toString();
-      // yt-dlp writes progress to stderr — detect when video data starts.
-      if (!started && /download.*\d+%/.test(stderr)) started = true;
+    // Wait for yt-dlp to finish downloading.
+    const code = await new Promise((resolve) => {
+      proc.on('close', resolve);
+      proc.on('error', () => resolve(-1));
     });
 
-    proc.stdout.on('data', (chunk) => {
-      if (!res.headersSent) {
-        res.writeHead(200, {
+    // Kill if client already disconnected.
+    if (req.destroyed || req.readableAborted) {
+      try { fs.unlinkSync(tmpFile); } catch {}
+      return;
+    }
+
+    if (code !== 0 || !fs.existsSync(tmpFile)) {
+      try { fs.unlinkSync(tmpFile); } catch {}
+      return send(res, 500, { error: stderr.trim().slice(-500) || `yt-dlp exit ${code}`, key });
+    }
+
+    // Get file size for Content-Length and Range support.
+    const fileSize = fs.statSync(tmpFile).size;
+
+    // Handle Range requests (seeking in the browser).
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d+)-(\d*)/.exec(range);
+      if (m) {
+        const start = parseInt(m[1], 10);
+        const end = m[2] ? parseInt(m[2], 10) : fileSize - 1;
+        const chunkSize = end - start + 1;
+
+        res.writeHead(206, {
           'Content-Type': 'video/mp4',
           'Content-Disposition': 'inline',
           'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+          'Content-Length': chunkSize,
+          'Access-Control-Allow-Origin': '*',
         });
+
+        const stream = fs.createReadStream(tmpFile, { start, end });
+        stream.pipe(res);
+        stream.on('close', () => { try { fs.unlinkSync(tmpFile); } catch {} });
+        return;
       }
-      res.write(chunk);
+    }
+
+    // No Range header — stream the whole file.
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4',
+      'Content-Disposition': 'inline',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': fileSize,
+      'Access-Control-Allow-Origin': '*',
     });
 
-    proc.on('close', (code) => {
-      if (code !== 0 && !res.headersSent) {
-        send(res, 500, { error: stderr.trim().slice(-500) || `yt-dlp exit ${code}`, key });
-      } else {
-        res.end();
-      }
-    });
-
-    proc.on('error', (e) => {
-      if (!res.headersSent) {
-        send(res, 500, { error: e.message, key });
-      } else {
-        res.end();
-      }
-    });
-
-    // If the client disconnects, kill the yt-dlp process.
-    req.on('close', () => {
-      if (!proc.killed) proc.kill('SIGKILL');
-    });
+    const stream = fs.createReadStream(tmpFile);
+    stream.pipe(res);
+    stream.on('close', () => { try { fs.unlinkSync(tmpFile); } catch {} });
   } catch (e) {
     return send(res, 500, { error: e.message || 'yt-dlp error', key });
   }
@@ -1343,6 +1472,22 @@ async function handleDiagnose(req, res, u) {
     result.checks.yt_dlp_binary = { error: e.message };
   }
 
+  // 2b. ffmpeg binary (required for merging DASH streams)
+  try {
+    const { spawnSync } = await import('node:child_process');
+    const ffmpegPath = path.join(_binDir, 'ffmpeg');
+    const ffCheck = spawnSync(ffmpegPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+    result.checks.ffmpeg_binary = {
+      path: ffmpegPath,
+      exists: fs.existsSync(ffmpegPath),
+      version: ffCheck.status === 0 ? (ffCheck.stdout || '').toString().trim().split('\n')[0] : null,
+      executable: ffCheck.status === 0,
+      error: ffCheck.status !== 0 ? (ffCheck.stderr || '').toString().trim().slice(0, 200) : null,
+    };
+  } catch (e) {
+    result.checks.ffmpeg_binary = { error: e.message };
+  }
+
   // 4. YouTube reachability
   try {
     const { getInfo } = await import('@resync-tv/yt-dlp');
@@ -1384,11 +1529,13 @@ async function handleDiagnose(req, res, u) {
   // 6. Summary
   const ytdlp = result.checks.yt_dlp_binary || {};
   const yt = result.checks.youtube_reachable || {};
+  const ffmpeg = result.checks.ffmpeg_binary || {};
   result.summary = {
     server_running: true,
     yt_dlp_installed: ytdlp.executable === true,
+    ffmpeg_installed: ffmpeg.executable === true,
     youtube_reachable: yt.ok === true,
-    overall: (ytdlp.executable === true && yt.ok === true) ? 'healthy' : (ytdlp.executable === true ? 'partial' : 'broken'),
+    overall: (ytdlp.executable === true && ffmpeg.executable === true && yt.ok === true) ? 'healthy' : (ytdlp.executable === true ? 'partial' : 'broken'),
   };
 
   return send(res, 200, result);
@@ -1615,7 +1762,7 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
   } else {
     console.log(`[info] upstream sources: ${CONFIG.UPSTREAM_BASE.join(', ')}`);
   }
-  // Kick off yt-dlp download in the background — non-blocking.
+  // Kick off yt-dlp + ffmpeg downloads in the background — non-blocking.
   // Set ytDlpReadyPromise so ensureYtDlp() awaits the same download
   // instead of starting a duplicate.
   if (!ytDlpReadyPromise) {
@@ -1623,4 +1770,8 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
       console.error(`[yt-dlp] Background download failed: ${e.message || e}`);
     });
   }
+  // ffmpeg is needed for merging DASH streams. Download in background too.
+  downloadFfmpeg().catch((e) => {
+    console.error(`[ffmpeg] Background download failed: ${e.message || e}`);
+  });
 });

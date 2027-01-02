@@ -87,7 +87,7 @@ async function main() {
     const key = trailerBody.best.key;
     say(`     best trailer key: ${key}`);
     record('player_url present', !!trailerBody.player_url, trailerBody.player_url);
-    record('no embed_url (SW player only)', trailerBody.stream_info?.embed_url === undefined, 'SW player, no YouTube iframe');
+    record('no embed_url (stream player only)', trailerBody.stream_info?.embed_url === undefined, 'stream player, no YouTube iframe');
     record('no server-side InnerTube', trailerBody.stream_info?.client === null,
       'server does not call YouTube');
 
@@ -102,9 +102,7 @@ async function main() {
     record('no controls attribute', !/<video[^>]*controls/.test(html), 'no UI controls — iframe-ready');
     record('autoplays muted', html.includes('autoplay muted playsinline'), 'autoplay for iframe');
     record('covers container', html.includes('object-fit:cover'), '100% cover fit');
-    record('uses service worker', html.includes('sw.js'), 'service worker for stream resolution');
-    record('loads hls.js', html.includes('hls.min.js'), 'HLS playback library');
-    record('resolves via yt-resolve', html.includes('yt-resolve'), 'SW InnerTube resolution endpoint');
+    record('streams via /stream/', html.includes('/stream/'), 'yt-dlp temp-file streaming endpoint');
 
     // 3. /formats/:key — yt-dlp format list endpoint.
     // Try the REAL trailer key from step [1] first. YouTube may rate-limit
