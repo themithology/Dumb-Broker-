@@ -1404,50 +1404,175 @@ async function handleStream(req, res, u, key) {
       STREAM_CACHE.set(key, cached);
     }
 
-    // Stream the direct URL via lightweight HTTP proxy using the signed headers.
+    // Stream the direct URL via HTTP proxy using the signed headers.
+    // YouTube throttles each individual HTTP connection to GoogleVideo CDN
+    // (confirmed: 45 KB/s on one connection, 1331 KB/s on another — classic
+    // per-connection throttling). yt-dlp's --http-chunk-size and --concurrent-fragments
+    // solve this by splitting requests. We replicate that here: split each
+    // browser Range request into N parallel sub-range requests to GoogleVideo,
+    // then pipe results to the client in order.
+    // See: yt-dlp README (--http-chunk-size), scia Issue #421,
+    // yt-dlp Issue #17996 (aria2c -x 16 = 90 MB/s vs 4.5 MB/s single connection).
     const https = await import('node:https');
 
-    // Build proxy headers from the cached signed headers.
-    // These are the EXACT headers yt-dlp used — YouTube's CDN requires them.
-    const proxyHeaders = { ...cached.headers };
-    // Relay Range header for seeking
+    const PARALLEL = 8; // parallel connections to GoogleVideo — bypasses per-connection throttle
+
+    // Build base proxy headers from the cached signed headers.
+    const baseHeaders = { ...cached.headers };
+
+    // Parse Range header: "bytes=START-END" or "bytes=START-"
+    let rangeStart = 0;
+    let rangeEnd = null; // null = to end of file
+    let hasRange = false;
     if (req.headers.range) {
-      proxyHeaders['Range'] = req.headers.range;
+      const m = req.headers.range.match(/bytes=(\d+)-(\d*)/);
+      if (m) {
+        rangeStart = parseInt(m[1], 10);
+        rangeEnd = m[2] ? parseInt(m[2], 10) : null;
+        hasRange = true;
+      }
     }
 
-    const upstreamReq = https.get(cached.url, { headers: proxyHeaders }, (upRes) => {
-      // If GoogleVideo returns 403 (URL expired or headers mismatch),
-      // clear the cache so the next request re-resolves.
-      if (upRes.statusCode === 403 || upRes.statusCode === 404 || upRes.statusCode === 410) {
-        STREAM_CACHE.delete(key);
+    // Get total file size from a HEAD request (or first range response)
+    let totalSize = null;
+
+    async function getTotalSize() {
+      if (totalSize !== null) return totalSize;
+      return new Promise((resolve) => {
+        const headReq = https.get(cached.url, { method: 'HEAD', headers: baseHeaders }, (headRes) => {
+          if (headRes.statusCode === 200 && headRes.headers['content-length']) {
+            totalSize = parseInt(headRes.headers['content-length'], 10);
+          } else if (headRes.headers['content-range']) {
+            // 206 response from HEAD — extract total from "bytes 0-0/TOTAL"
+            const cm = headRes.headers['content-range'].match(/bytes 0-0\/(\d+)/);
+            if (cm) totalSize = parseInt(cm[1], 10);
+          }
+          headRes.destroy();
+          resolve(totalSize);
+        });
+        headReq.on('error', () => resolve(totalSize));
+        headReq.setTimeout(10000, () => { headReq.destroy(); resolve(totalSize); });
+      });
+    }
+
+    if (hasRange && rangeEnd === null) {
+      await getTotalSize();
+      if (totalSize !== null) rangeEnd = totalSize - 1;
+    }
+
+    // Determine the actual range to fetch
+    const fetchStart = hasRange ? rangeStart : 0;
+    const fetchEnd = hasRange ? (rangeEnd !== null ? rangeEnd : (totalSize !== null ? totalSize - 1 : null)) : null;
+
+    // Split the range into PARALLEL sub-ranges
+    const totalBytes = fetchEnd !== null ? (fetchEnd - fetchStart + 1) : null;
+    let chunks = [];
+
+    if (totalBytes !== null && totalBytes > 0) {
+      const chunkSize = Math.ceil(totalBytes / PARALLEL);
+      for (let i = 0; i < PARALLEL; i++) {
+        const cs = fetchStart + i * chunkSize;
+        const ce = i === PARALLEL - 1 ? fetchEnd : Math.min(fetchStart + (i + 1) * chunkSize - 1, fetchEnd);
+        if (cs <= ce) chunks.push({ start: cs, end: ce, done: false, data: null, error: null });
       }
+    } else {
+      // No range or unknown size — single connection, full stream
+      chunks.push({ start: null, end: null, done: false, data: null, error: null, fullStream: true });
+    }
 
-      // Relay status code and relevant headers
-      const relayHeaders = {
-        'Content-Type': upRes.headers['content-type'] || 'video/mp4',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-        'Connection': 'keep-alive',
-      };
-      if (upRes.headers['content-range']) relayHeaders['Content-Range'] = upRes.headers['content-range'];
-      if (upRes.headers['content-length']) relayHeaders['Content-Length'] = upRes.headers['content-length'];
-      if (upRes.headers['accept-ranges']) relayHeaders['Accept-Ranges'] = upRes.headers['accept-ranges'];
-
-      res.writeHead(upRes.statusCode || 200, relayHeaders);
-      upRes.pipe(res);
-    });
-
-    upstreamReq.on('error', (e) => {
-      if (!res.headersSent) {
-        send(res, 502, { error: `proxy error: ${e.message}`, key });
+    // Fetch all chunks in parallel
+    const fetchPromises = chunks.map((chunk, i) => new Promise((resolve) => {
+      if (chunk.fullStream) {
+        const reqHeaders = { ...baseHeaders };
+        const upReq = https.get(cached.url, { headers: reqHeaders }, (upRes) => {
+          if (upRes.statusCode === 403 || upRes.statusCode === 404 || upRes.statusCode === 410) {
+            STREAM_CACHE.delete(key);
+          }
+          if (upRes.statusCode !== 200) {
+            chunk.error = `upstream ${upRes.statusCode}`;
+            upRes.destroy();
+            resolve();
+            return;
+          }
+          // For full stream, pipe directly to res after writing headers
+          if (i === 0) {
+            const relayHeaders = {
+              'Content-Type': upRes.headers['content-type'] || 'video/mp4',
+              'Access-Control-Allow-Origin': '*',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+              'Connection': 'keep-alive',
+            };
+            if (upRes.headers['content-length']) relayHeaders['Content-Length'] = upRes.headers['content-length'];
+            if (upRes.headers['accept-ranges']) relayHeaders['Accept-Ranges'] = upRes.headers['accept-ranges'];
+            res.writeHead(200, relayHeaders);
+          }
+          upRes.pipe(res);
+          upRes.on('end', () => { chunk.done = true; resolve(); });
+          upRes.on('error', (e) => { chunk.error = e.message; resolve(); });
+        });
+        upReq.on('error', (e) => { chunk.error = e.message; resolve(); });
+        req.on('close', () => { try { upReq.destroy(); } catch {} });
       } else {
-        try { res.end(); } catch {}
+        const reqHeaders = { ...baseHeaders };
+        reqHeaders['Range'] = `bytes=${chunk.start}-${chunk.end}`;
+        const upReq = https.get(cached.url, { headers: reqHeaders }, (upRes) => {
+          if (upRes.statusCode === 403 || upRes.statusCode === 404 || upRes.statusCode === 410) {
+            STREAM_CACHE.delete(key);
+          }
+          if (upRes.statusCode !== 206 && upRes.statusCode !== 200) {
+            chunk.error = `upstream ${upRes.statusCode}`;
+            upRes.destroy();
+            resolve();
+            return;
+          }
+          // Store the stream — we'll pipe in order after all are ready
+          const chunks_ = [];
+          upRes.on('data', (d) => { chunks_.push(d); });
+          upRes.on('end', () => {
+            chunk.data = Buffer.concat(chunks_);
+            chunk.done = true;
+            resolve();
+          });
+          upRes.on('error', (e) => { chunk.error = e.message; resolve(); });
+        });
+        upReq.on('error', (e) => { chunk.error = e.message; resolve(); });
+        req.on('close', () => { try { upReq.destroy(); } catch {} });
       }
-    });
+    }));
 
-    // Kill upstream if client disconnects
-    req.on('close', () => {
-      try { upstreamReq.destroy(); } catch {}
+    // After all chunks are fetched (or failed), write them to res in order
+    Promise.all(fetchPromises).then(() => {
+      // Check for errors
+      const failedChunks = chunks.filter(c => c.error && !c.fullStream);
+      if (failedChunks.length > 0 && !res.headersSent) {
+        return send(res, 502, { error: `upstream error: ${failedChunks[0].error}`, key });
+      }
+
+      // Write headers for range requests (use first chunk's status)
+      if (hasRange && !res.headersSent) {
+        const totalSize2 = totalSize || (chunks.length > 0 && chunks[chunks.length-1].end !== null ? chunks[chunks.length-1].end + 1 : null);
+        const relayHeaders = {
+          'Content-Type': 'video/mp4',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'Connection': 'keep-alive',
+          'Accept-Ranges': 'bytes',
+        };
+        if (totalSize2 !== null) {
+          relayHeaders['Content-Range'] = `bytes ${fetchStart}-${fetchEnd}/${totalSize2}`;
+          relayHeaders['Content-Length'] = String(fetchEnd - fetchStart + 1);
+        }
+        res.writeHead(206, relayHeaders);
+      }
+
+      // Pipe chunks in order to res
+      for (const chunk of chunks) {
+        if (chunk.fullStream) return; // already piped
+        if (chunk.data) {
+          res.write(chunk.data);
+        }
+      }
+      try { res.end(); } catch {}
     });
 
   } catch (e) {
