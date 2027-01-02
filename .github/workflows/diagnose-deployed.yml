@@ -19,7 +19,7 @@ jobs:
           NONCE="speed-${TS}"
           SERIES_ID=60059
 
-          OUTFILE=/tmp/diagnose-results.txt
+          OUTFILE=diagnose-results.txt
           {
             echo "UNIQUE_NONCE: $NONCE"
             echo "Run: $TS"
