@@ -7,19 +7,17 @@ on:
 jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hit deployed endpoints and commit results
+      - name: Measure stream speed on deployed server
         run: |
           set +e
-          BUST=$(date +%s%N)
           TS=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
-          NONCE="bcs-${BUST}"
+          NONCE="speed-${TS}"
           SERIES_ID=60059
 
+          OUTFILE=/tmp/diagnose-results.txt
           {
             echo "UNIQUE_NONCE: $NONCE"
             echo "Run: $TS"
@@ -36,52 +34,51 @@ jobs:
             echo ""
 
             if [ -n "$TRAILER_KEY" ]; then
-              echo "=== /p/$TRAILER_KEY ==="
+              echo "=== /p/$TRAILER_KEY (player HTML) ==="
               curl -s -D /tmp/p_h.txt -w "\nHTTP_CODE:%{http_code}\n" \
                 -H "User-Agent: Mozilla/5.0" \
-                "https://subss.theogpiratebot.to/p/$TRAILER_KEY?nonce=$NONCE" 2>&1
-              echo ""
-              echo "--- /p headers ---"
-              cat /tmp/p_h.txt 2>&1
+                "https://subss.theogpiratebot.to/p/$TRAILER_KEY?nonce=$NONCE" 2>&1 | head -c 2000
               echo ""
 
-              echo "=== /stream/$TRAILER_KEY?q=360 ==="
-              curl -s -D /tmp/s_h.txt -o /tmp/s_data.bin -w "\nHTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s\n" \
+              echo "=== /stream/$TRAILER_KEY?q=720 — FIRST 10KB (speed test) ==="
+              curl -s -D /tmp/s_h.txt -o /tmp/s_data.bin \
+                -w "HTTP_CODE:%{http_code} TTFB:%{time_starttransfer}s TOTAL:%{time_total}s SIZE:%{size_download}B\n" \
                 -H "User-Agent: Mozilla/5.0" \
-                -r 0-2000 \
-                "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=360&nonce=$NONCE" 2>&1
-              echo ""
-              echo "--- /stream headers ---"
-              cat /tmp/s_h.txt 2>&1
-              echo ""
-              echo "--- first 64 bytes hex ---"
-              xxd -l 64 /tmp/s_data.bin 2>&1
-              echo ""
-              echo "--- first 64 bytes ascii ---"
-              head -c 64 /tmp/s_data.bin 2>&1
-              echo ""
-
-              echo "=== /stream/$TRAILER_KEY?q=720 ==="
-              curl -s -D /tmp/s720_h.txt -o /tmp/s720_data.bin -w "\nHTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s\n" \
-                -H "User-Agent: Mozilla/5.0" \
-                -r 0-10240 \
+                -r 0-10239 \
                 "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=720&nonce=$NONCE" 2>&1
               echo ""
-              echo "--- 720p headers ---"
-              cat /tmp/s720_h.txt 2>&1
+              echo "--- Stream response headers ---"
+              cat /tmp/s_h.txt 2>&1
               echo ""
-              echo "--- 720p first 64 bytes hex ---"
-              xxd -l 64 /tmp/s720_data.bin 2>&1
+              echo "--- First 32 bytes (hex) ---"
+              xxd -l 32 /tmp/s_data.bin 2>&1
               echo ""
-              echo "--- 720p first 64 bytes ascii ---"
-              head -c 64 /tmp/s720_data.bin 2>&1
+              echo "--- First 32 bytes (ascii) ---"
+              head -c 32 /tmp/s_data.bin 2>&1
+              echo ""
+
+              echo "=== /stream/$TRAILER_KEY?q=720 — SECOND REQUEST (cached, speed test) ==="
+              curl -s -o /tmp/s2_data.bin \
+                -w "HTTP_CODE:%{http_code} TTFB:%{time_starttransfer}s TOTAL:%{time_total}s SIZE:%{size_download}B\n" \
+                -H "User-Agent: Mozilla/5.0" \
+                -r 0-10239 \
+                "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=720&nonce=${NONCE}_2" 2>&1
+              echo ""
+
+              echo "=== /stream/$TRAILER_KEY?q=360 — LOWER QUALITY (speed test) ==="
+              curl -s -o /tmp/s3_data.bin \
+                -w "HTTP_CODE:%{http_code} TTFB:%{time_starttransfer}s TOTAL:%{time_total}s SIZE:%{size_download}B\n" \
+                -H "User-Agent: Mozilla/5.0" \
+                -r 0-10239 \
+                "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=360&nonce=${NONCE}_3" 2>&1
+              echo ""
             else
               echo "No trailer found for Better Call Saul"
             fi
-          } > diagnose-results.txt
+          } > "$OUTFILE"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add diagnose-results.txt
-          git commit --allow-empty -m "diagnose: $TS BCS nonce=$NONCE"
+          git commit --allow-empty -m "diagnose: $TS speed test"
           git push origin HEAD
