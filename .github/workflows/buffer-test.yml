@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Measure sustained download speed (parallel fix test)
+      - name: Measure sustained download speed (parallel fix verification)
         run: |
           set +e
           TS=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
@@ -25,7 +25,7 @@ jobs:
             echo "Test key: HN4oydykJFc"
             echo ""
 
-            echo "=== 512KB download ==="
+            echo "=== 512KB ==="
             DATA=$(curl -s -w "\n%{http_code} %{size_download} %{time_total}" \
               -r 0-524287 \
               "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=720" 2>&1)
@@ -34,48 +34,40 @@ jobs:
             echo "SPEED: $(echo "scale=2; $(echo $LAST | awk '{print $2}') / ($(echo $LAST | awk '{print $3}') * 1024)" | bc) KB/s"
             echo ""
 
-            echo "=== 2MB download ==="
+            echo "=== 1MB ==="
             DATA2=$(curl -s -w "\n%{http_code} %{size_download} %{time_total}" \
-              -r 0-2097151 \
+              -r 0-1048575 \
               "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=720" 2>&1)
             LAST2=$(echo "$DATA2" | tail -1)
             echo "HTTP: $(echo $LAST2 | awk '{print $1}')  SIZE: $(echo $LAST2 | awk '{print $2}')  TIME: $(echo $LAST2 | awk '{print $3}')"
             echo "SPEED: $(echo "scale=2; $(echo $LAST2 | awk '{print $2}') / ($(echo $LAST2 | awk '{print $3}') * 1024)" | bc) KB/s"
             echo ""
 
-            echo "=== 4MB download (bytes 0-4MB) ==="
+            echo "=== 2MB ==="
             DATA3=$(curl -s -w "\n%{http_code} %{size_download} %{time_total}" \
-              -r 0-4194303 \
+              -r 0-2097151 \
               "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=720" 2>&1)
             LAST3=$(echo "$DATA3" | tail -1)
             echo "HTTP: $(echo $LAST3 | awk '{print $1}')  SIZE: $(echo $LAST3 | awk '{print $2}')  TIME: $(echo $LAST3 | awk '{print $3}')"
             echo "SPEED: $(echo "scale=2; $(echo $LAST3 | awk '{print $2}') / ($(echo $LAST3 | awk '{print $3}') * 1024)" | bc) KB/s"
             echo ""
 
-            echo "=== 2nd 2MB (bytes 2MB-4MB) ==="
+            echo "=== 4MB (full file) ==="
             DATA4=$(curl -s -w "\n%{http_code} %{size_download} %{time_total}" \
-              -r 2097152-4194303 \
+              -r 0-4194303 \
               "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=720" 2>&1)
             LAST4=$(echo "$DATA4" | tail -1)
             echo "HTTP: $(echo $LAST4 | awk '{print $1}')  SIZE: $(echo $LAST4 | awk '{print $2}')  TIME: $(echo $LAST4 | awk '{print $3}')"
             echo "SPEED: $(echo "scale=2; $(echo $LAST4 | awk '{print $2}') / ($(echo $LAST4 | awk '{print $3}') * 1024)" | bc) KB/s"
             echo ""
 
-            echo "=== Full file download (all 4.1MB) ==="
+            echo "=== 360p 1MB ==="
             DATA5=$(curl -s -w "\n%{http_code} %{size_download} %{time_total}" \
-              "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=720" 2>&1)
+              -r 0-1048575 \
+              "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=360" 2>&1)
             LAST5=$(echo "$DATA5" | tail -1)
             echo "HTTP: $(echo $LAST5 | awk '{print $1}')  SIZE: $(echo $LAST5 | awk '{print $2}')  TIME: $(echo $LAST5 | awk '{print $3}')"
             echo "SPEED: $(echo "scale=2; $(echo $LAST5 | awk '{print $2}') / ($(echo $LAST5 | awk '{print $3}') * 1024)" | bc) KB/s"
-            echo ""
-
-            echo "=== 360p 1MB ==="
-            DATA6=$(curl -s -w "\n%{http_code} %{size_download} %{time_total}" \
-              -r 0-1048575 \
-              "https://subss.theogpiratebot.to/stream/HN4oydykJFc?q=360" 2>&1)
-            LAST6=$(echo "$DATA6" | tail -1)
-            echo "HTTP: $(echo $LAST6 | awk '{print $1}')  SIZE: $(echo $LAST6 | awk '{print $2}')  TIME: $(echo $LAST6 | awk '{print $3}')"
-            echo "SPEED: $(echo "scale=2; $(echo $LAST6 | awk '{print $2}') / ($(echo $LAST6 | awk '{print $3}') * 1024)" | bc) KB/s"
             echo ""
 
             echo "=== Headers ==="
@@ -86,5 +78,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add buffer-results.txt
-          git commit --allow-empty -m "buffer: $TS parallel fix test"
+          git commit --allow-empty -m "buffer: $TS verification test"
           git push origin HEAD --force
