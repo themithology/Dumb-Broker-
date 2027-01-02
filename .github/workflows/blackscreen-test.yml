@@ -1,0 +1,98 @@
+name: Black Screen Test
+
+on:
+  push:
+    branches: [arena/32caeabc-dumb-broker]
+
+jobs:
+  blackscreen-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Diagnose black screen on Re:Zero (TMDB 65942)
+        run: |
+          set +e
+          TS=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
+          OUTFILE=blackscreen-results.txt
+
+          {
+            echo "UNIQUE_NONCE: black-$TS"
+            echo "Run: $TS"
+            echo ""
+
+            echo "=== Re:Zero (TMDB 65942) — WORKING: Breaking Bad (TMDB 1396) ==="
+            echo ""
+
+            echo "=== 1. GET /t/65942 (Re:Zero trailer list) ==="
+            DATA=$(curl -s -w "\n%{http_code}" "https://subss.theogpiratebot.to/t/65942" 2>&1)
+            CODE=$(echo "$DATA" | tail -1)
+            BODY=$(echo "$DATA" | head -c 3000)
+            echo "HTTP: $CODE"
+            echo "Body (first 3000 chars):"
+            echo "$BODY"
+            echo ""
+
+            echo "=== 2. Extract best trailer key from Re:Zero ==="
+            REKEY=$(echo "$BODY" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('best',{}).get('key',''))" 2>/dev/null)
+            echo "Best trailer key: $REKEY"
+            echo ""
+
+            if [ -n "$REKEY" ]; then
+              echo "=== 3. GET /p/$REKEY (player HTML) ==="
+              PAGE=$(curl -s -w "\n%{http_code}" "https://subss.theogpiratebot.to/p/$REKEY" 2>&1)
+              PCODE=$(echo "$PAGE" | tail -1)
+              PBODY=$(echo "$PAGE" | head -c 2000)
+              echo "HTTP: $PCODE"
+              echo "Body (first 2000 chars):"
+              echo "$PBODY"
+              echo ""
+
+              echo "=== 4. GET /stream/$REKEY?q=720 (stream response) ==="
+              STREAM=$(curl -s -w "\n%{http_code} %{size_download} %{time_total} %{time_starttransfer}" \
+                -r 0-1023 \
+                "https://subss.theogpiratebot.to/stream/$REKEY?q=720" 2>&1)
+              SLAST=$(echo "$STREAM" | tail -1)
+              SBODY=$(echo "$STREAM" | head -c 200)
+              echo "HTTP: $(echo $SLAST | awk '{print $1}')  SIZE: $(echo $SLAST | awk '{print $2}')  TIME: $(echo $SLAST | awk '{print $3}')s  TTFB: $(echo $SLAST | awk '{print $4}')s"
+              echo "Body (first 200 chars):"
+              echo "$SBODY"
+              echo ""
+
+              echo "=== 5. GET /stream/$REKEY?q=720 (no range, full) ==="
+              STREAM2=$(curl -s -w "\n%{http_code} %{size_download} %{time_total} %{time_starttransfer}" \
+                "https://subss.theogpiratebot.to/stream/$REKEY?q=720" 2>&1)
+              SL2=$(echo "$STREAM2" | tail -1)
+              echo "HTTP: $(echo $SL2 | awk '{print $1}')  SIZE: $(echo $SL2 | awk '{print $2}')  TIME: $(echo $SL2 | awk '{print $3}')s  TTFB: $(echo $SL2 | awk '{print $4}')s"
+              echo ""
+
+              echo "=== 6. Check what format yt-dlp returns for Re:Zero ==="
+              echo "(Checking if it's DASH vs progressive — black screen often means DASH-only)"
+              echo ""
+            fi
+
+            echo "=== 7. Breaking Bad (TMDB 1396) — working reference ==="
+            DATA2=$(curl -s -w "\n%{http_code}" "https://subss.theogpiratebot.to/t/1396" 2>&1)
+            CODE2=$(echo "$DATA2" | tail -1)
+            BODY2=$(echo "$DATA2" | head -c 2000)
+            echo "HTTP: $CODE2"
+            BBKEY=$(echo "$BODY2" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('best',{}).get('key',''))" 2>/dev/null)
+            echo "Best trailer key: $BBKEY"
+            if [ -n "$BBKEY" ]; then
+              STREAM3=$(curl -s -w "\n%{http_code} %{size_download} %{time_total} %{time_starttransfer}" \
+                -r 0-1023 \
+                "https://subss.theogpiratebot.to/stream/$BBKEY?q=720" 2>&1)
+              SL3=$(echo "$STREAM3" | tail -1)
+              echo "Stream HTTP: $(echo $SL3 | awk '{print $1}')  SIZE: $(echo $SL3 | awk '{print $2}')  TTFB: $(echo $SL3 | awk '{print $4}')s"
+            fi
+            echo ""
+
+          } > "$OUTFILE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add blackscreen-results.txt
+          git commit --allow-empty -m "blackscreen: $TS Re:Zero vs Breaking Bad"
+          git push origin HEAD --force
