@@ -1241,63 +1241,49 @@ function playerHtml(key) {
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{background:#000;width:100%;height:100%;overflow:hidden}
 video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
+#overlay{position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10}
+#overlay.hidden{display:none}
+#play-btn{width:90px;height:90px;border-radius:50%;background:rgba(255,255,255,0.15);border:3px solid rgba(255,255,255,0.6);display:flex;align-items:center;justify-content:center;transition:transform 0.2s,background 0.2s}
+#play-btn:hover{background:rgba(255,255,255,0.25);transform:scale(1.1)}
+#play-btn::before{content:"";display:block;width:0;height:0;border-top:18px solid transparent;border-bottom:18px solid transparent;border-left:28px solid #fff;margin-left:6px}
 </style>
 </head>
 <body>
-<video id="player" autoplay muted playsinline loop></video>
+<video id="player" autoplay playsinline loop></video>
+<div id="overlay"><div id="play-btn"></div></div>
 <script>
 (function(){
     var key = location.pathname.split('/p/')[1] ? location.pathname.split('/p/')[1].split('/')[0] : '';
   var v = document.getElementById('player');
+  var overlay = document.getElementById('overlay');
   v.src = '/stream/' + key + '?q=720';
   v.load();
-  v.play().catch(function(e){ console.log('[player] autoplay blocked:', e.message); });
+
+  // Try autoplay with audio. Browsers block unmuted autoplay without user
+  // interaction, so if it fails, show the overlay — click to play with sound.
+  var promise = v.play();
+  if (promise && promise.then) {
+    promise.then(function() {
+      overlay.classList.add('hidden');
+    }).catch(function() {
+      // Autoplay blocked — show overlay, user clicks to play with audio
+      overlay.classList.remove('hidden');
+    });
+  } else {
+    overlay.classList.add('hidden');
+  }
+
+  // Click anywhere to play with audio
+  overlay.addEventListener('click', function() {
+    overlay.classList.add('hidden');
+    v.muted = false;
+    var p = v.play();
+    if (p && p.catch) p.catch(function(){});
+  });
 })();
 </script>
 </body>
 </html>`;
-}// GET /formats/:key — resolve available formats via @resync-tv/yt-dlp.
-async function handleFormats(req, res, u, key) {
-  const cacheKey = `formats:${key}`;
-  const cached = RESP_CACHE.get(cacheKey);
-  if (cached) return send(res, 200, cached);
-
-  const url = `https://www.youtube.com/watch?v=${key}`;
-
-  try {
-    await ensureYtDlp();
-    const info = await getInfo(url, ['--no-playlist', '--js-runtimes', 'node']);
-
-    const formats = [];
-    const allFormats = [
-      ...(info.formats || []),
-      ...(info.adaptive_formats || []),
-    ];
-
-    for (const f of allFormats) {
-      const height = f.height || 0;
-      const vcodec = f.vcodec || 'none';
-      const acodec = f.acodec || 'none';
-      const ext = f.ext || 'mp4';
-      const bitrate = f.tbr || f.bitrate || 0;
-      const formatId = f.format_id || '';
-      const fUrl = f.url || '';
-
-      let type;
-      if (vcodec !== 'none' && acodec !== 'none') type = 'progressive';
-      else if (vcodec !== 'none') type = 'video';
-      else if (acodec !== 'none') type = 'audio';
-      else continue;
-
-      formats.push({ height, vcodec, acodec, ext, bitrate, formatId, type, url: fUrl });
-    }
-
-    const body = JSON.stringify({ key, formats });
-    RESP_CACHE.set(cacheKey, body);
-    return send(res, 200, body);
-  } catch (e) {
-    return send(res, 400, { error: e.message || 'yt-dlp error', key });
-  }
 }
 
 // GET /stream/:key — stream video via yt-dlp temp-file download.

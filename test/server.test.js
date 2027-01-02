@@ -222,7 +222,7 @@ test('GET /p/:key serves a "just play" HTML player page', async (t) => {
   const html = await r.text();
   assert.match(html, /<video id="player"[^>]*>/, 'has raw video element');
   assert.doesNotMatch(html, /<video[^>]*controls/, 'video has no controls attribute');
-  assert.match(html, /autoplay muted playsinline/, 'video autoplays for iframe embedding');
+  assert.match(html, /autoplay playsinline loop/, 'video autoplays with audio for iframe embedding');
   assert.match(html, /object-fit:cover/, 'video covers container 100%');
   assert.match(html, /\/stream\//, 'streams via /stream/ endpoint');
   assert.match(html, /<script/, 'has player script');
