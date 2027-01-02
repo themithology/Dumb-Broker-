@@ -1,7 +1,8 @@
 name: Diagnose Deployed
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [arena/32caeabc-dumb-broker]
 
 jobs:
   hit-endpoints:
