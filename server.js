@@ -1795,3 +1795,4 @@ server.listen(CONFIG.PORT, CONFIG.HOST, () => {
     console.error(`[ffmpeg] Background download failed: ${e.message || e}`);
   });
 });
+// trigger diagnose workflow
