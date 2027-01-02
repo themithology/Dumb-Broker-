@@ -1,53 +1,35 @@
-UNIQUE_NONCE: buffer-2027-01-02T11:17:52.159Z
-Run: 2027-01-02T11:17:52.159Z
+UNIQUE_NONCE: buffer-2027-01-02T11:24:53.775Z
+Run: 2027-01-02T11:24:53.775Z
 Series: Better Call Saul (TMDB: 60059)
 Test key: HN4oydykJFc
 
-=== Download 512KB and measure speed over time ===
+=== 512KB download ===
+HTTP: 206  SIZE: 524288  TIME: 0.985634
+SPEED: 519.46 KB/s
 
---- 512KB download, measuring speed in 256KB segments ---
-HTTP_CODE: 206
-SIZE: 524288 bytes
-TIME_TOTAL: 11.350936
-AVG_SPEED: 45.10 KB/s
+=== 2MB download ===
+HTTP: 206  SIZE: 2097152  TIME: 0.416995
+SPEED: 4911.32 KB/s
 
---- 2MB download (1MB + 1MB) to see sustained speed ---
-HTTP_CODE: 206
-SIZE: 2097152 bytes
-TIME_TOTAL: 1.538286
-AVG_SPEED: 1331.35 KB/s
+=== 4MB download (bytes 0-4MB) ===
+HTTP: 206  SIZE: 4156872  TIME: 0.426895
+SPEED: 9509.23 KB/s
 
---- Next 2MB range (bytes 2MB-4MB) ---
-HTTP_CODE: 206
-SIZE: 0.547854 bytes
-TIME_TOTAL: 0.547854
+=== 2nd 2MB (bytes 2MB-4MB) ===
+HTTP: 206  SIZE: 2059720  TIME: 0.321350
+SPEED: 6259.35 KB/s
 
---- 360p 1MB download ---
-HTTP_CODE: 206
-SIZE: 1048576 bytes
-TIME_TOTAL: 1.388441
-AVG_SPEED: 737.51 KB/s
+=== Full file download (all 4.1MB) ===
+HTTP: 200  SIZE: 4156872  TIME: 0.357657
+SPEED: 11350.10 KB/s
 
-=== Response headers (check for throttling) ===
+=== 360p 1MB ===
+HTTP: 206  SIZE: 1048576  TIME: 0.212807
+SPEED: 4811.87 KB/s
+
+=== Headers ===
 HTTP/2 206 
-date: Sat, 02 Jan 2027 11:18:08 GMT
-content-type: video/mp4
-content-length: 1
-server: cloudflare
-access-control-allow-origin: *
-cache-control: no-store, no-cache, must-revalidate
-content-range: bytes 0-0/4156872
-accept-ranges: bytes
-cf-cache-status: DYNAMIC
-report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=%2BwDiPbjdFOwCmSNYboFR%2BEx0dLo3tlg7359%2F%2FEZiietdG70OG%2BjRAgp2gm71N5S5slZRasqz309aeFa9YxzML%2BEq%2Bk1ovqR2CTP37Qs%2Feov%2Fp9NsSupe9YIBErzUp1Qf3VAZ%2FE6wQwd%2Fbg%3D%3D"}]}
-nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
-cf-ray: a7395c7c4b9ceb24-SJC
-alt-svc: h3=":443"; ma=86400
-
-
-=== 206 response headers ===
-HTTP/2 206 
-date: Sat, 02 Jan 2027 11:18:08 GMT
+date: Sat, 02 Jan 2027 11:24:57 GMT
 content-type: video/mp4
 content-length: 1024
 server: cloudflare
@@ -56,8 +38,5 @@ cache-control: no-store, no-cache, must-revalidate
 content-range: bytes 0-1023/4156872
 accept-ranges: bytes
 cf-cache-status: DYNAMIC
-report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=m4G8dDkPv%2FBECpXp7UvvntnXmu7AML%2BVkrWygOLMr4dGdsiYQi0kiq0AJo5gf%2FVIHB%2BSN9yfjGbr3%2BtKJP%2BUFHZYp2%2B0HLLnVvY4KR4Ok8i7OJISyuq93yd7oD%2FZibr6sQpcEwdQulnO0Q%3D%3D"}]}
+report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=mTsp9Fo3JNUqO2g2%2BXnpML2CUcUVVsIejm%2BsMGDPDsfGnAyh%2B3vEKroPMx1RN%2BzifER4mU5MgEACY24ATo3YDidrNCWE0Iu6loA0yPSL01cpDm487I85yUpHHuKNCyxnJbId%2ByVnZ3UKvw%3D%3D"}]}
 nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
-cf-ray: a7395c7da839270c-SJC
-alt-svc: h3=":443"; ma=86400
-
