@@ -8,11 +8,11 @@ jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
     permissions:
-      issues: write
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hit deployed endpoints and create issue
+      - name: Hit deployed endpoints and commit results
         run: |
           set +e
           BUST=$(date +%s%N)
@@ -20,69 +20,69 @@ jobs:
           NONCE="bcs-${BUST}"
           SERIES_ID=60059
 
-          OUTFILE=/tmp/diagnose-results.txt
           {
-            echo "## Run: $TS"
-            echo "## Series: Better Call Saul (TMDB: $SERIES_ID)"
-            echo "## Nonce: $NONCE"
+            echo "Run: $TS"
+            echo "Series: Better Call Saul (TMDB: $SERIES_ID)"
+            echo "Nonce: $NONCE"
             echo ""
 
-            echo "### /t/$SERIES_ID?nonce=$NONCE (trailer list)"
-            TRAILER_JSON=$(curl -s "https://subss.theogpiratebot.to/t/$SERIES_ID?nonce=$NONCE" -H "User-Agent: Mozilla/5.0" 2>/dev/null)
+            echo "=== /t/$SERIES_ID ==="
+            TRAILER_JSON=$(curl -s "https://subss.theogpiratebot.to/t/$SERIES_ID?nonce=$NONCE" -H "User-Agent: Mozilla/5.0" 2>&1)
             echo "$TRAILER_JSON" | head -c 2000
             echo ""
 
             TRAILER_KEY=$(echo "$TRAILER_JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['best']['key'])" 2>/dev/null)
-            echo ""
-            echo "**Best trailer key:** $TRAILER_KEY"
+            echo "Trailer key: $TRAILER_KEY"
             echo ""
 
             if [ -n "$TRAILER_KEY" ]; then
-              echo "### /p/$TRAILER_KEY?nonce=$NONCE (player HTML)"
-              curl -s -D /tmp/p_h.txt -w "\n**HTTP:%{http_code}**\n" \
+              echo "=== /p/$TRAILER_KEY ==="
+              curl -s -D /tmp/p_h.txt -w "\nHTTP_CODE:%{http_code}\n" \
                 -H "User-Agent: Mozilla/5.0" \
                 "https://subss.theogpiratebot.to/p/$TRAILER_KEY?nonce=$NONCE" 2>&1
               echo ""
-              echo "**Headers:**"
+              echo "--- /p headers ---"
               cat /tmp/p_h.txt 2>&1
               echo ""
 
-              echo "### /stream/$TRAILER_KEY?q=360&nonce=$NONCE (360p)"
-              curl -s -D /tmp/s_h.txt -o /tmp/s_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
+              echo "=== /stream/$TRAILER_KEY?q=360 ==="
+              curl -s -D /tmp/s_h.txt -o /tmp/s_data.bin -w "\nHTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s\n" \
                 -H "User-Agent: Mozilla/5.0" \
                 -r 0-2000 \
                 "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=360&nonce=$NONCE" 2>&1
               echo ""
-              echo "**Headers:**"
+              echo "--- /stream headers ---"
               cat /tmp/s_h.txt 2>&1
               echo ""
-              echo "**First 64 bytes (hex):**"
+              echo "--- first 64 bytes hex ---"
               xxd -l 64 /tmp/s_data.bin 2>&1
               echo ""
-              echo "**First 64 bytes (ascii):**"
+              echo "--- first 64 bytes ascii ---"
               head -c 64 /tmp/s_data.bin 2>&1
               echo ""
 
-              echo "### /stream/$TRAILER_KEY?q=720&nonce=$NONCE (720p)"
-              curl -s -D /tmp/s720_h.txt -o /tmp/s720_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
+              echo "=== /stream/$TRAILER_KEY?q=720 ==="
+              curl -s -D /tmp/s720_h.txt -o /tmp/s720_data.bin -w "\nHTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s\n" \
                 -H "User-Agent: Mozilla/5.0" \
                 -r 0-10240 \
                 "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=720&nonce=$NONCE" 2>&1
               echo ""
-              echo "**Headers:**"
+              echo "--- 720p headers ---"
               cat /tmp/s720_h.txt 2>&1
               echo ""
-              echo "**First 64 bytes (hex):**"
+              echo "--- 720p first 64 bytes hex ---"
               xxd -l 64 /tmp/s720_data.bin 2>&1
               echo ""
-              echo "**First 64 bytes (ascii):**"
+              echo "--- 720p first 64 bytes ascii ---"
               head -c 64 /tmp/s720_data.bin 2>&1
             else
-              echo "**No trailer found for Better Call Saul**"
+              echo "No trailer found for Better Call Saul"
             fi
-          } > "$OUTFILE"
+          } > diagnose-results.txt
 
-          gh api repos/themithology/Dumb-Broker-/issues \
-            --method POST \
-            -f title="Diagnose: $TS (Better Call Saul)" \
-            -f body="$(cat "$OUTFILE")"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B diagnose-results
+          git add diagnose-results.txt
+          git commit -m "diagnose: $TS BCS nonce=$NONCE"
+          git push origin diagnose-results --force
