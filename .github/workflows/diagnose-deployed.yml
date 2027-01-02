@@ -7,10 +7,12 @@ on:
 jobs:
   hit-endpoints:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hit deployed endpoints and save via Contents API
+      - name: Hit deployed endpoints and commit results
         run: |
           set +e
           BUST=$(date +%s%N)
@@ -18,7 +20,6 @@ jobs:
           NONCE="bcs-${BUST}"
           SERIES_ID=60059
 
-          OUTFILE=/tmp/diagnose-results.txt
           {
             echo "UNIQUE_NONCE: $NONCE"
             echo "Run: $TS"
@@ -77,22 +78,10 @@ jobs:
             else
               echo "No trailer found for Better Call Saul"
             fi
-          } > "$OUTFILE"
+          } > diagnose-results.txt
 
-          # Get current SHA of diagnose-results.txt on the diagnose-results branch
-          CURRENT_SHA=$(curl -s "https://api.github.com/repos/themithology/Dumb-Broker-/contents/diagnose-results.txt?ref=diagnose-results" \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github.v3+json" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('sha','') if d else '')" 2>/dev/null)
-
-          CONTENT=$(base64 -w0 "$OUTFILE")
-
-          curl -s -X PUT "https://api.github.com/repos/themithology/Dumb-Broker-/contents/diagnose-results.txt" \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github.v3+json" \
-            -F "message=diagnose: $TS BCS nonce=$NONCE" \
-            -F "content=$CONTENT" \
-            -F "branch=diagnose-results" \
-            -F "sha=$CURRENT_SHA" 2>&1
-
-          echo ""
-          echo "Results saved to diagnose-results branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add diagnose-results.txt
+          git commit --allow-empty -m "diagnose: $TS BCS nonce=$NONCE"
+          git push origin HEAD
