@@ -1241,44 +1241,56 @@ function playerHtml(key) {
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{background:#000;width:100%;height:100%;overflow:hidden}
 video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
-#overlay{position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10}
-#overlay.hidden{display:none}
-#play-btn{width:90px;height:90px;border-radius:50%;background:rgba(255,255,255,0.15);border:3px solid rgba(255,255,255,0.6);display:flex;align-items:center;justify-content:center;transition:transform 0.2s,background 0.2s}
-#play-btn:hover{background:rgba(255,255,255,0.25);transform:scale(1.1)}
-#play-btn::before{content:"";display:block;width:0;height:0;border-top:18px solid transparent;border-bottom:18px solid transparent;border-left:28px solid #fff;margin-left:6px}
+#unmute{position:fixed;top:16px;right:16px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,0.5);border:2px solid rgba(255,255,255,0.5);display:none;align-items:center;justify-content:center;cursor:pointer;z-index:10;opacity:0;transition:opacity 0.3s,background 0.2s}
+#unmute.show{display:flex;opacity:1}
+#unmute:hover{background:rgba(0,0,0,0.7)}
+#unmute svg{width:20px;height:20px;fill:#fff}
 </style>
 </head>
 <body>
-<video id="player" autoplay playsinline loop></video>
-<div id="overlay"><div id="play-btn"></div></div>
+<video id="player" autoplay muted playsinline loop></video>
+<button id="unmute" title="Unmute" aria-label="Unmute">
+  <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+</button>
 <script>
 (function(){
     var key = location.pathname.split('/p/')[1] ? location.pathname.split('/p/')[1].split('/')[0] : '';
   var v = document.getElementById('player');
-  var overlay = document.getElementById('overlay');
+  var unmuteBtn = document.getElementById('unmute');
   v.src = '/stream/' + key + '?q=720';
   v.load();
 
-  // Try autoplay with audio. Browsers block unmuted autoplay without user
-  // interaction, so if it fails, show the overlay — click to play with sound.
-  var promise = v.play();
-  if (promise && promise.then) {
-    promise.then(function() {
-      overlay.classList.add('hidden');
+  // Pattern from Chrome's autoplay policy docs + MDN:
+  // 1. Muted autoplay is always allowed — video plays immediately, no black screen.
+  // 2. Try to unmute. If the browser allows unmuted autoplay (MEI threshold,
+  //    returning user), audio plays automatically.
+  // 3. If unmuted autoplay is blocked, show a small unmute button. Video is
+  //    already playing muted — one click enables audio (user gesture satisfies
+  //    the autoplay policy).
+  var playPromise = v.play();
+  if (playPromise && playPromise.then) {
+    playPromise.then(function() {
+      v.muted = false;
+      var unmutePromise = v.play();
+      if (unmutePromise && unmutePromise.then) {
+        unmutePromise.catch(function() {
+          unmuteBtn.classList.add('show');
+        });
+      } else {
+        unmuteBtn.classList.add('show');
+      }
     }).catch(function() {
-      // Autoplay blocked — show overlay, user clicks to play with audio
-      overlay.classList.remove('hidden');
+      unmuteBtn.classList.add('show');
     });
   } else {
-    overlay.classList.add('hidden');
+    unmuteBtn.classList.add('show');
   }
 
-  // Click anywhere to play with audio
-  overlay.addEventListener('click', function() {
-    overlay.classList.add('hidden');
+  unmuteBtn.addEventListener('click', function() {
     v.muted = false;
     var p = v.play();
     if (p && p.catch) p.catch(function(){});
+    unmuteBtn.classList.remove('show');
   });
 })();
 </script>
