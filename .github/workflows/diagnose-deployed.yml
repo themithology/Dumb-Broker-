@@ -14,11 +14,11 @@ jobs:
 
       - name: Hit deployed endpoints and create issue
         run: |
+          set +e
           BUST=$(date +%s%N)
           TS=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
           MOVIE_ID=$((RANDOM % 2000 + 1))
           NONCE="nonce-${BUST}-${MOVIE_ID}"
-          echo "Run: $TS | Nonce: $NONCE | Movie: $MOVIE_ID"
 
           OUTFILE=/tmp/diagnose-results.txt
           {
@@ -27,120 +27,95 @@ jobs:
             echo "## Random movie ID: $MOVIE_ID"
             echo ""
 
-            echo "### /diagnose (with nonce)"
-            curl -s -D /tmp/d_headers.txt -w "\n**HTTP:%{http_code}**\n" \
+            echo "### /diagnose?nonce=$NONCE"
+            curl -s -D /tmp/d_h.txt -w "\n**HTTP:%{http_code}**\n" \
               -H "User-Agent: Mozilla/5.0" \
               -H "Cache-Control: no-cache" \
-              -H "Pragma: no-cache" \
-              "https://subss.theogpiratebot.to/diagnose?nonce=$NONCE" 2>&1 || true
+              "https://subss.theogpiratebot.to/diagnose?nonce=$NONCE" 2>&1
             echo ""
-            echo "**Response headers:**"
-            cat /tmp/d_headers.txt 2>&1 || true
+            echo "**Headers:**"
+            cat /tmp/d_h.txt 2>&1
             echo ""
 
-            echo "### /unique-path-${NONCE} (should 404 — cache test)"
+            echo "### /unique-path-$NONCE (cache test, should 404)"
             curl -s -w "\n**HTTP:%{http_code}**\n" \
               -H "User-Agent: Mozilla/5.0" \
-              "https://subss.theogpiratebot.to/unique-path-${NONCE}" 2>&1 || true
+              "https://subss.theogpiratebot.to/unique-path-$NONCE" 2>&1
             echo ""
 
-            echo "### /t/${MOVIE_ID} (random movie)"
-            TRAILER_JSON=$(curl -s "https://subss.theogpiratebot.to/t/${MOVIE_ID}?nonce=$NONCE" \
-              -H "User-Agent: Mozilla/5.0" 2>&1 || true)
-            echo '```json'
-            echo "$TRAILER_JSON" | head -c 300
-            echo '```'
-            TRAILER_KEY=$(echo "$TRAILER_JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['best']['key'])" 2>/dev/null || echo "")
-            echo "**Trailer key:** $TRAILER_KEY"
+            echo "### /t/$MOVIE_ID?nonce=$NONCE"
+            curl -s -w "\n**HTTP:%{http_code}**\n" \
+              -H "User-Agent: Mozilla/5.0" \
+              "https://subss.theogpiratebot.to/t/$MOVIE_ID?nonce=$NONCE" 2>&1 | head -c 500
             echo ""
 
-            if [ -n "$TRAILER_KEY" ]; then
-              echo "### /p/${TRAILER_KEY}?nonce=$NONCE (player HTML)"
-              curl -s -D /tmp/p_headers.txt -w "\n**HTTP:%{http_code}**\n" \
-                -H "User-Agent: Mozilla/5.0" \
-                "https://subss.theogpiratebot.to/p/${TRAILER_KEY}?nonce=$NONCE" 2>&1 || true
-              echo ""
-              echo "**Response headers:**"
-              cat /tmp/p_headers.txt 2>&1 || true
-              echo ""
+            # Try to get a trailer key from the response
+            TRAILER_KEY=""
+            TRAILER_JSON=$(curl -s "https://subss.theogpiratebot.to/t/$MOVIE_ID?nonce=$NONCE" -H "User-Agent: Mozilla/5.0" 2>/dev/null)
+            TRAILER_KEY=$(echo "$TRAILER_JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['best']['key'])" 2>/dev/null)
 
-              echo "### /stream/${TRAILER_KEY}?q=360&nonce=$NONCE"
-              curl -s -D /tmp/s_headers.txt -o /tmp/s_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
-                -H "User-Agent: Mozilla/5.0" \
-                -r 0-2000 \
-                "https://subss.theogpiratebot.to/stream/${TRAILER_KEY}?q=360&nonce=$NONCE" 2>&1 || true
-              echo ""
-              echo "**Response headers:**"
-              cat /tmp/s_headers.txt 2>&1 || true
-              echo ""
-              echo "**First 64 bytes (hex):**"
-              echo '```'
-              xxd -l 64 /tmp/s_data.bin 2>&1 || true
-              echo '```'
-              echo ""
-              echo "**First 64 bytes (ascii):**"
-              echo '```'
-              head -c 64 /tmp/s_data.bin 2>&1 || true
-              echo '```'
-              echo ""
-
-              echo "### /stream/${TRAILER_KEY}?q=720&nonce=$NONCE"
-              curl -s -D /tmp/s720_headers.txt -o /tmp/s720_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
-                -H "User-Agent: Mozilla/5.0" \
-                -r 0-10240 \
-                "https://subss.theogpiratebot.to/stream/${TRAILER_KEY}?q=720&nonce=$NONCE" 2>&1 || true
-              echo ""
-              echo "**Response headers:**"
-              cat /tmp/s720_headers.txt 2>&1 || true
-              echo ""
-              echo "**First 64 bytes (hex):**"
-              echo '```'
-              xxd -l 64 /tmp/s720_data.bin 2>&1 || true
-              echo '```'
-              echo ""
-              echo "**First 64 bytes (ascii):**"
-              echo '```'
-              head -c 64 /tmp/s720_data.bin 2>&1 || true
-              echo '```'
-            else
+            if [ -z "$TRAILER_KEY" ]; then
               echo "No trailer for movie $MOVIE_ID, trying alternatives..."
               for i in 1 2 3 4 5 6 7 8; do
                 MID=$((RANDOM % 2000 + 1))
-                TJSON=$(curl -s "https://subss.theogpiratebot.to/t/${MID}?nonce=${NONCE}_${i}" \
-                  -H "User-Agent: Mozilla/5.0" 2>&1 || true)
-                TKEY=$(echo "$TJSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['best']['key'])" 2>/dev/null || echo "")
+                TJSON=$(curl -s "https://subss.theogpiratebot.to/t/$MID?nonce=${NONCE}_${i}" -H "User-Agent: Mozilla/5.0" 2>/dev/null)
+                TKEY=$(echo "$TJSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['best']['key'])" 2>/dev/null)
                 if [ -n "$TKEY" ]; then
-                  echo "**Found: movie=$MID key=$TKEY**"
-                  echo ""
-                  echo "### /p/${TKEY}"
-                  curl -s -w "\n**HTTP:%{http_code}**\n" \
-                    -H "User-Agent: Mozilla/5.0" \
-                    "https://subss.theogpiratebot.to/p/${TKEY}?nonce=${NONCE}_${i}" 2>&1 || true
-                  echo ""
-                  echo "### /stream/${TKEY}?q=720"
-                  curl -s -D /tmp/s_headers.txt -o /tmp/s_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
-                    -H "User-Agent: Mozilla/5.0" \
-                    -r 0-10240 \
-                    "https://subss.theogpiratebot.to/stream/${TKEY}?q=720&nonce=${NONCE}_${i}" 2>&1 || true
-                  echo ""
-                  echo "**Response headers:**"
-                  cat /tmp/s_headers.txt 2>&1 || true
-                  echo ""
-                  echo "**First 64 bytes (hex):**"
-                  echo '```'
-                  xxd -l 64 /tmp/s_data.bin 2>&1 || true
-                  echo '```'
-                  echo ""
-                  echo "**First 64 bytes (ascii):**"
-                  echo '```'
-                  head -c 64 /tmp/s_data.bin 2>&1 || true
-                  echo '```'
+                  echo "Found: movie=$MID key=$TKEY"
+                  TRAILER_KEY="$TKEY"
                   break
                 fi
               done
             fi
+
+            if [ -n "$TRAILER_KEY" ]; then
+              echo ""
+              echo "### /p/$TRAILER_KEY?nonce=$NONCE"
+              curl -s -D /tmp/p_h.txt -w "\n**HTTP:%{http_code}**\n" \
+                -H "User-Agent: Mozilla/5.0" \
+                "https://subss.theogpiratebot.to/p/$TRAILER_KEY?nonce=$NONCE" 2>&1
+              echo ""
+              echo "**Headers:**"
+              cat /tmp/p_h.txt 2>&1
+              echo ""
+
+              echo "### /stream/$TRAILER_KEY?q=360&nonce=$NONCE"
+              curl -s -D /tmp/s_h.txt -o /tmp/s_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
+                -H "User-Agent: Mozilla/5.0" \
+                -r 0-2000 \
+                "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=360&nonce=$NONCE" 2>&1
+              echo ""
+              echo "**Headers:**"
+              cat /tmp/s_h.txt 2>&1
+              echo ""
+              echo "**First 64 bytes hex:**"
+              xxd -l 64 /tmp/s_data.bin 2>&1
+              echo ""
+              echo "**First 64 bytes ascii:**"
+              head -c 64 /tmp/s_data.bin 2>&1
+              echo ""
+
+              echo "### /stream/$TRAILER_KEY?q=720&nonce=$NONCE"
+              curl -s -D /tmp/s720_h.txt -o /tmp/s720_data.bin -w "\n**HTTP:%{http_code} SIZE:%{size_download} TIME:%{time_total}s**\n" \
+                -H "User-Agent: Mozilla/5.0" \
+                -r 0-10240 \
+                "https://subss.theogpiratebot.to/stream/$TRAILER_KEY?q=720&nonce=$NONCE" 2>&1
+              echo ""
+              echo "**Headers:**"
+              cat /tmp/s720_h.txt 2>&1
+              echo ""
+              echo "**First 64 bytes hex:**"
+              xxd -l 64 /tmp/s720_data.bin 2>&1
+              echo ""
+              echo "**First 64 bytes ascii:**"
+              head -c 64 /tmp/s720_data.bin 2>&1
+            else
+              echo ""
+              echo "**No trailer found for any random movie.**"
+            fi
           } > "$OUTFILE"
 
-          gh issue create \
-            --title "Diagnose: $TS (movie=$MOVIE_ID)" \
-            --body-file "$OUTFILE"
+          gh api repos/themithology/Dumb-Broker-/issues \
+            --method POST \
+            -f title="Diagnose: $TS (movie=$MOVIE_ID)" \
+            -f body="$(cat "$OUTFILE")"
