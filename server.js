@@ -1414,6 +1414,7 @@ async function handleStream(req, res, u, key) {
           'Content-Range': `bytes ${start}-${end}/${fileSize}`,
           'Content-Length': chunkSize,
           'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
         });
 
         const stream = fs.createReadStream(tmpFile, { start, end });
@@ -1430,6 +1431,7 @@ async function handleStream(req, res, u, key) {
       'Accept-Ranges': 'bytes',
       'Content-Length': fileSize,
       'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
     });
 
     const stream = fs.createReadStream(tmpFile);
@@ -1734,8 +1736,17 @@ const server = http.createServer(async (req, res) => {
 
     // /p/:key — player page
     m = p.match(/^\/p\/([A-Za-z0-9_-]{11})\/?$/);
-    if (m) return send(res, 200, playerHtml(m[1]), 'text/html');
-
+    if (m) {
+      const html = playerHtml(m[1]);
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0',
+      });
+      return res.end(html);
+    }
     // /formats/:key — list available quality tiers (yt-dlp resolution)
     m = p.match(/^\/formats\/([A-Za-z0-9_-]{11})\/?$/);
     if (m) return handleFormats(req, res, u, m[1]);
