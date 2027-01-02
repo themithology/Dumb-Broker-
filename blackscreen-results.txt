@@ -1,0 +1,18 @@
+UNIQUE_NONCE: black-2027-01-02T11:59:14.767Z
+Run: 2027-01-02T11:59:14.767Z
+
+=== Re:Zero (TMDB 65942) — WORKING: Breaking Bad (TMDB 1396) ===
+
+=== 1. GET /t/65942 (Re:Zero trailer list) ===
+HTTP: 200
+Body (first 3000 chars):
+{"id":"65942","count":8,"best":{"key":"P4l9d-rlD4o","site":"youtube","name":"Blu-ray Limited Ed. Collection","type":"Trailer","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},"stream_url":null,"player_url":"https://subss.theogpiratebot.to/p/P4l9d-rlD4o","stream_info":{"key":"P4l9d-rlD4o","client":null,"video":null,"audio":null,"stream_url":null,"player_url":"https://subss.theogpiratebot.to/p/P4l9d-rlD4o"},"trailers":[{"key":"P4l9d-rlD4o","site":"youtube","name":"Blu-ray Limited Ed. Collection","type":"Trailer","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"M_3bHiFqx9c","site":"youtube","name":"DIRECTOR’S CUT - Trailer","type":"Trailer","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"_1jcITg3DxM","site":"youtube","name":"Official UK Trailer","type":"Trailer","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"YuUGWm1IWzo","site":"youtube","name":"Emilia vs Elsa","type":"Clip","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"aVN8nOsRZdo","site":"youtube","name":"Twin Maids!","type":"Clip","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"pb9KFf3vlnI","site":"youtube","name":"Pick on Someone Your Own Size","type":"Clip","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"ml-bkegEJZ4","site":"youtube","name":"Whose Blood is This?","type":"Clip","size":1080,"official":true,"tmdb_id":"65942","kind":"series"},{"key":"2RzX-uQE1Yg","site":"youtube","name":"Official Trailer","type":"Trailer","size":1080,"official":true,"tmdb_id":"65942","kind":"series"}]}
+200
+
+=== 2. Extract best trailer key from Re:Zero ===
+Best trailer key: 
+
+=== 7. Breaking Bad (TMDB 1396) — working reference ===
+HTTP: 200
+Best trailer key: 
+
