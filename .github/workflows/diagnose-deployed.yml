@@ -11,9 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Curl endpoints and commit results
+      - name: Hit deployed endpoints and commit results
         run: |
           {
+            echo "=== /diagnose ==="
+            curl -s -w "\nHTTP_CODE:%{http_code}" \
+              -H "User-Agent: Mozilla/5.0" \
+              https://subss.theogpiratebot.to/diagnose 2>&1 || true
+            echo ""
             echo "=== /p/dfeUzm6KF4g ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
@@ -22,7 +27,7 @@ jobs:
             echo "=== /formats/dfeUzm6KF4g ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 500 || true
+              https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 2000 || true
             echo ""
             echo "=== /stream/dfeUzm6KF4g?q=360 ==="
             curl -s -o /dev/null -w "HTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s" \
@@ -30,10 +35,10 @@ jobs:
               -r 0-10000 \
               "https://subss.theogpiratebot.to/stream/dfeUzm6KF4g?q=360" 2>&1 || true
             echo ""
-            echo "=== /diagnose ==="
+            echo "=== /t/550 ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/diagnose 2>&1 || true
+              https://subss.theogpiratebot.to/t/550 2>&1 | head -c 1000 || true
           } > diagnose-results.txt
 
           git config user.name "github-actions[bot]"
