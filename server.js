@@ -355,6 +355,10 @@ const CONFIG = {
   TRAILER_CACHE_TTL: Number(process.env.TRAILER_CACHE_TTL) || 600,
 };
 
+// Server start time — used to verify if the server was restarted with new code
+const SERVER_START_TIME = new Date().toISOString();
+
+
 // VISIONOS InnerTube client context — exact match to yt-dlp master _base.py
 // (Dec 2026). Returns plain (non-ciphered) stream URLs that work without a
 // PO token. Requires visitorData to avoid LOGIN_REQUIRED.
@@ -1445,7 +1449,7 @@ async function handleStream(req, res, u, key) {
 // GET /diagnose — full server health report.
 // Checks config, yt-dlp binary, YouTube reachability, and route registration.
 async function handleDiagnose(req, res, u) {
-  const result = { timestamp: new Date().toISOString(), checks: {} };
+  const result = { timestamp: new Date().toISOString(), server_start_time: SERVER_START_TIME, checks: {} };
 
   // 1. Config
   result.checks.config = {
@@ -1560,7 +1564,16 @@ async function handleDiagnose(req, res, u) {
     overall: (ytdlp.executable === true && ffmpeg.executable === true && yt.ok === true) ? 'healthy' : (ytdlp.executable === true ? 'partial' : 'broken'),
   };
 
-  return send(res, 200, result);
+  // Use no-store — Cloudflare was caching the diagnose response, making
+  // repeated runs return identical stale results.
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Pragma': 'no-cache',
+    'Expires': '0',
+  });
+  return res.end(JSON.stringify(result, null, 2));
 }
 
 // --------------------------------------------------------------------------
