@@ -1,29 +1,29 @@
-UNIQUE_NONCE: prewarm-2027-01-02T11:44:39.305Z
-Run: 2027-01-02T11:44:39.305Z
+UNIQUE_NONCE: prewarm-2027-01-02T11:56:34.522Z
+Run: 2027-01-02T11:56:34.522Z
 Series: Better Call Saul (TMDB: 60059)
 
 === Step 1: GET /t/60059 (triggers prewarm) ===
-HTTP: 200  TIME: 0.186067s
+HTTP: 200  TIME: 0.540602s
 (prewarm fires in background during this request)
 
 === Step 2: GET /p/HN4oydykJFc (player page, also prewarms) ===
-HTTP: 200  TIME: 0.175626s
+HTTP: 200  TIME: 0.523835s
 
 === Step 3: GET /stream/HN4oydykJFc?q=720 (first stream = cached now) ===
-HTTP: 206  SIZE: 524288  TOTAL: 0.850004s  TTFB: 0.288666s
-SPEED: 602.35 KB/s
+HTTP: 206  SIZE: 524288  TOTAL: 1.282238s  TTFB: 0.609236s
+SPEED: 399.30 KB/s
 
 === Step 4: GET /stream/ 2MB (sustained speed) ===
-HTTP: 206  SIZE: 2097152  TIME: 1.083765s
-SPEED: 1889.70 KB/s
+HTTP: 206  SIZE: 2097152  TIME: 1.336856s
+SPEED: 1531.95 KB/s
 
 === Step 5: Full 4MB download ===
-HTTP: 206  SIZE: 4156872  TIME: 6.296440s
-SPEED: 644.72 KB/s
+HTTP: 206  SIZE: 4156872  TIME: 6.668281s
+SPEED: 608.76 KB/s
 
 === Headers ===
 HTTP/2 206 
-date: Sat, 02 Jan 2027 11:44:52 GMT
+date: Sat, 02 Jan 2027 11:56:49 GMT
 content-type: video/mp4
 content-length: 1024
 server: cloudflare
@@ -31,6 +31,6 @@ access-control-allow-origin: *
 cache-control: no-store, no-cache, must-revalidate
 accept-ranges: bytes
 content-range: bytes 0-1023/1024
-cf-cache-status: DYNAMIC
-report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=O0rHqUfYvQjORKVT2LEl9rriksyedRfKBtx7EXCqIzoZZAT9cWwDvHAqXOsJ9TjJ9nMQtaK5dNP2qNZIvmoyInvtBcyOr%2Bbsp7vIc7RLuch2fedJLLnk%2B%2FkRzA4rkbB7JiMJiOrYwbCD5g%3D%3D"}]}
 nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
+cf-cache-status: DYNAMIC
+report-to: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=2QTZG7u%2FxSRfxfYzrJ5zdqj8aaqu%2BvNsYYGT89VsxaRoZU7XtuDSztUeeDaLxQJuPxNfu%2BEHepPoIgPmJPlIbGEf0J4LQMxDhiCR%2BRUMZgLqd2mrdQBzmxZk%2BbJIgPIZXsHOpjMuyvogsg%3D%3D"}]}
