@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hit deployed endpoints and save results
+      - name: Hit deployed endpoints and save via Contents API
         run: |
           set +e
           BUST=$(date +%s%N)
@@ -79,5 +79,20 @@ jobs:
             fi
           } > "$OUTFILE"
 
-          # Upload results as a gist — simplest reliable way to read output
-          gh gist create --file diagnose-results.txt --description "Diagnose $TS BCS" --public
+          # Get current SHA of diagnose-results.txt on the diagnose-results branch
+          CURRENT_SHA=$(curl -s "https://api.github.com/repos/themithology/Dumb-Broker-/contents/diagnose-results.txt?ref=diagnose-results" \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('sha','') if d else '')" 2>/dev/null)
+
+          CONTENT=$(base64 -w0 "$OUTFILE")
+
+          curl -s -X PUT "https://api.github.com/repos/themithology/Dumb-Broker-/contents/diagnose-results.txt" \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" \
+            -F "message=diagnose: $TS BCS nonce=$NONCE" \
+            -F "content=$CONTENT" \
+            -F "branch=diagnose-results" \
+            -F "sha=$CURRENT_SHA" 2>&1
+
+          echo ""
+          echo "Results saved to diagnose-results branch"
