@@ -21,6 +21,7 @@ jobs:
           SERIES_ID=60059
 
           {
+            echo "UNIQUE_NONCE: $NONCE"
             echo "Run: $TS"
             echo "Series: Better Call Saul (TMDB: $SERIES_ID)"
             echo "Nonce: $NONCE"
@@ -84,5 +85,5 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -B diagnose-results
           git add diagnose-results.txt
-          git commit -m "diagnose: $TS BCS nonce=$NONCE"
+          git commit --allow-empty -m "diagnose: $TS BCS nonce=$NONCE"
           git push origin diagnose-results --force
