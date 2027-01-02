@@ -1298,86 +1298,129 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </html>`;
 }
 
-// GET /stream/:key — stream video via yt-dlp stdout streaming.
+// GET /stream/:key — stream video via direct URL proxy.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
 //
-// SINGLE BEST METHOD FOR FAST PLAYBACK:
-// Stream directly from yt-dlp stdout using a progressive format
-// (combined video+audio in one stream, no ffmpeg merge needed).
-// Data flows to the browser immediately as it's downloaded — playback
-// starts in ~1-2 seconds instead of 10+ seconds for full-file download.
+// ARCHITECTURE (built for scale — hundreds of concurrent requests):
+// 1. Resolve the direct GoogleVideo URL once per video key using yt-dlp
+//    -g (get URL). Cache the URL with a TTL.
+// 2. All subsequent requests for the same key use the cached URL and
+//    stream via a lightweight HTTP proxy (https.get → pipe → res).
+//    No child process, no ffmpeg, minimal CPU/RAM per request.
+// 3. Progressive format (combined video+audio) — no ffmpeg merge needed.
+// 4. Range requests are relayed to GoogleVideo (206 Partial Content).
 //
-// Format: b[height<=N]/b — best progressive (combined) format capped
-// at N height, falling back to any progressive format.
-// Progressive formats don't require ffmpeg merging, so they can be
-// piped directly to stdout. (DASH formats need ffmpeg merge + temp file,
-// which causes a 10s delay waiting for the full download.)
+// This means 100 concurrent requests for the same video = 1 yt-dlp
+// resolution + 100 lightweight TCP pipes. 100 requests for 100 different
+// videos = 100 yt-dlp resolutions (cached) + 100 TCP pipes.
+
+// --- URL cache: key → { url, expires } ---
+const STREAM_CACHE = new Map();
+const STREAM_CACHE_MAX = 500;
+const STREAM_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+// Clean expired entries periodically
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of STREAM_CACHE) {
+    if (v.expires < now) STREAM_CACHE.delete(k);
+  }
+  if (STREAM_CACHE.size > STREAM_CACHE_MAX) {
+    // Delete oldest entries
+    const entries = [...STREAM_CACHE.entries()];
+    for (let i = 0; i < entries.length - STREAM_CACHE_MAX; i++) {
+      STREAM_CACHE.delete(entries[i][0]);
+    }
+  }
+}, 60 * 1000).unref();
+
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
-
   const q = u.searchParams.get('q');
   const height = q ? parseInt(q, 10) : 720;
-  // Progressive format: combined video+audio, no ffmpeg merge needed.
-  // Streams directly to stdout → browser starts playing immediately.
   const formatExpr = `b[height<=${height}]/b`;
 
   try {
     await ensureYtDlp();
 
-    const { spawn } = await import('node:child_process');
-    const binPath = path.join(_binDir, 'yt-dlp');
-    const proc = spawn(binPath, [
-      '-f', formatExpr,
-      '-o', '-',
-      '--no-playlist',
-      '--js-runtimes', 'node',
-      '--no-warnings',
-      '--no-progress',
-      url,
-    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // Check cache for a resolved direct URL
+    let directUrl = null;
+    const cached = STREAM_CACHE.get(key);
+    if (cached && cached.expires > Date.now()) {
+      directUrl = cached.url;
+    }
 
-    let stderr = '';
-    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    // If not cached, resolve via yt-dlp -g (get direct URL)
+    if (!directUrl) {
+      const { spawnSync } = await import('node:child_process');
+      const binPath = path.join(_binDir, 'yt-dlp');
+      const result = spawnSync(binPath, [
+        '-g',
+        '-f', formatExpr,
+        '--no-playlist',
+        '--js-runtimes', 'node',
+        '--no-warnings',
+        url,
+      ], { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
 
-    // Stream yt-dlp stdout directly to the browser.
-    // No temp file, no waiting for full download — data flows immediately.
-    res.writeHead(200, {
-      'Content-Type': 'video/mp4',
-      'Content-Disposition': 'inline',
-      'Accept-Ranges': 'bytes',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'Connection': 'keep-alive',
+      if (result.status === 0 && result.stdout && result.stdout.trim()) {
+        directUrl = result.stdout.trim();
+        STREAM_CACHE.set(key, { url: directUrl, expires: Date.now() + STREAM_CACHE_TTL_MS });
+      } else {
+        return send(res, 500, {
+          error: (result.stderr || result.stdout || `yt-dlp exit ${result.status}`).trim().slice(-500),
+          key,
+        });
+      }
+    }
+
+    // Stream the direct URL via lightweight HTTP proxy.
+    // No child process — just pipe bytes from GoogleVideo to the client.
+    const https = await import('node:https');
+
+    const proxyHeaders = {
+      'User-Agent': UA,
+      'Accept': '*/*',
+    };
+    // Relay Range header for seeking
+    if (req.headers.range) {
+      proxyHeaders['Range'] = req.headers.range;
+    }
+
+    const upstreamReq = https.get(directUrl, { headers: proxyHeaders }, (upRes) => {
+      // Relay status code and relevant headers
+      const relayHeaders = {
+        'Content-Type': upRes.headers['content-type'] || 'video/mp4',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Connection': 'keep-alive',
+      };
+      // Relay Range-related headers
+      if (upRes.headers['content-range']) relayHeaders['Content-Range'] = upRes.headers['content-range'];
+      if (upRes.headers['content-length']) relayHeaders['Content-Length'] = upRes.headers['content-length'];
+      if (upRes.headers['accept-ranges']) relayHeaders['Accept-Ranges'] = upRes.headers['accept-ranges'];
+
+      res.writeHead(upRes.statusCode || 200, relayHeaders);
+      upRes.pipe(res);
     });
 
-    // Pipe stdout → response
-    proc.stdout.pipe(res);
-
-    // If yt-dlp errors before producing output, send error
-    proc.on('error', (e) => {
+    upstreamReq.on('error', (e) => {
       if (!res.headersSent) {
-        send(res, 500, { error: e.message, key });
+        send(res, 502, { error: `proxy error: ${e.message}`, key });
+      } else {
+        try { res.end(); } catch {}
       }
     });
 
-    // If yt-dlp exits with non-zero and nothing was sent yet, send error
-    proc.on('close', (code) => {
-      if (code !== 0 && !res.headersSent) {
-        send(res, 500, { error: stderr.trim().slice(-500) || `yt-dlp exit ${code}`, key });
-      }
-    });
-
-    // Kill yt-dlp if client disconnects
+    // Kill upstream if client disconnects
     req.on('close', () => {
-      if (!proc.killed) {
-        try { proc.kill('SIGKILL'); } catch {}
-      }
+      try { upstreamReq.destroy(); } catch {}
     });
 
   } catch (e) {
     if (!res.headersSent) {
-      return send(res, 500, { error: e.message || 'yt-dlp error', key });
+      return send(res, 500, { error: e.message || 'stream error', key });
     }
   }
 }
