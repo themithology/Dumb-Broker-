@@ -14,37 +14,78 @@ jobs:
 
       - name: Hit deployed endpoints and commit results
         run: |
+          BUST=$(date +%s%N)
+          TS=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
+          echo "Run timestamp: $TS"
+          echo "Cache-bust token: $BUST"
+          echo ""
+
           {
             echo "=== /diagnose ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/diagnose 2>&1 || true
+              "https://subss.theogpiratebot.to/diagnose?bust=$BUST" 2>&1 || true
             echo ""
-            echo "=== /p/dfeUzm6KF4g ==="
+            echo ""
+            echo "=== /p/dfeUzm6KF4g (headers) ==="
+            curl -sI -w "\nHTTP_CODE:%{http_code}" \
+              -H "User-Agent: Mozilla/5.0" \
+              "https://subss.theogpiratebot.to/p/dfeUzm6KF4g?bust=$BUST" 2>&1 || true
+            echo ""
+            echo ""
+            echo "=== /p/dfeUzm6KF4g (body) ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/p/dfeUzm6KF4g 2>&1 || true
+              "https://subss.theogpiratebot.to/p/dfeUzm6KF4g?bust=$BUST" 2>&1 || true
             echo ""
-            echo "=== /formats/dfeUzm6KF4g ==="
+            echo ""
+            echo "=== /t/550 (to get a random trailer key) ==="
+            TRAILER_KEY=$(curl -s "https://subss.theogpiratebot.to/t/550?bust=$BUST" \
+              -H "User-Agent: Mozilla/5.0" 2>&1 | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['trailers'][1]['key'])" 2>/dev/null || echo "dfeUzm6KF4g")
+            echo "Testing trailer key: $TRAILER_KEY"
+            echo ""
+            echo "=== /p/${TRAILER_KEY} (body) ==="
             curl -s -w "\nHTTP_CODE:%{http_code}" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/formats/dfeUzm6KF4g 2>&1 | head -c 2000 || true
+              "https://subss.theogpiratebot.to/p/${TRAILER_KEY}?bust=$BUST" 2>&1 || true
             echo ""
-            echo "=== /stream/dfeUzm6KF4g?q=360 ==="
-            curl -s -o /dev/null -w "HTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s" \
-              -H "User-Agent: Mozilla/5.0" \
-              -r 0-10000 \
-              "https://subss.theogpiratebot.to/stream/dfeUzm6KF4g?q=360" 2>&1 || true
             echo ""
-            echo "=== /t/550 ==="
-            curl -s -w "\nHTTP_CODE:%{http_code}" \
+            echo "=== /stream/${TRAILER_KEY}?q=360 (headers + first bytes) ==="
+            curl -s -D /tmp/stream_headers.txt -o /tmp/stream_data.bin -w "\nHTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s" \
               -H "User-Agent: Mozilla/5.0" \
-              https://subss.theogpiratebot.to/t/550 2>&1 | head -c 1000 || true
+              -r 0-2000 \
+              "https://subss.theogpiratebot.to/stream/${TRAILER_KEY}?q=360&bust=$BUST" 2>&1 || true
+            echo ""
+            echo "--- Stream response headers ---"
+            cat /tmp/stream_headers.txt 2>&1 || true
+            echo ""
+            echo "--- First 32 bytes (hex) ---"
+            xxd -l 32 /tmp/stream_data.bin 2>&1 || true
+            echo ""
+            echo "--- First 32 bytes (ascii) ---"
+            head -c 32 /tmp/stream_data.bin 2>&1 || true
+            echo ""
+            echo ""
+            echo "=== /stream/${TRAILER_KEY}?q=720 (full stream test, first 10KB) ==="
+            curl -s -D /tmp/stream720_headers.txt -o /tmp/stream720_data.bin -w "\nHTTP_CODE:%{http_code} SIZE:%{size_download} TIME:%{time_total}s" \
+              -H "User-Agent: Mozilla/5.0" \
+              -r 0-10240 \
+              "https://subss.theogpiratebot.to/stream/${TRAILER_KEY}?q=720&bust=$BUST" 2>&1 || true
+            echo ""
+            echo "--- 720p Stream response headers ---"
+            cat /tmp/stream720_headers.txt 2>&1 || true
+            echo ""
+            echo "--- First 32 bytes of 720p stream (hex) ---"
+            xxd -l 32 /tmp/stream720_data.bin 2>&1 || true
+            echo ""
+            echo "--- First 32 bytes of 720p stream (ascii) ---"
+            head -c 32 /tmp/stream720_data.bin 2>&1 || true
+            echo ""
           } > diagnose-results.txt
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b diagnose-results
           git add diagnose-results.txt
-          git commit -m "diagnose: deployed endpoint results"
+          git commit -m "diagnose: deployed endpoint results with cache-busting"
           git push origin diagnose-results --force
