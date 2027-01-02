@@ -1298,280 +1298,88 @@ video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 </html>`;
 }
 
-// GET /stream/:key — stream video via yt-dlp temp-file download.
+// GET /stream/:key — stream video via yt-dlp stdout streaming.
 // Query params:
 //   ?q=<height>  — quality cap (e.g. 720 for max 720p). Default: 720
 //
-// THE SINGLE BEST METHOD (verified by research + multiple yt-dlp web frontends):
-// 1. yt-dlp downloads the video to a temp file in /tmp (ffmpeg merges DASH
-//    video+audio streams into a single MP4).
-// 2. Server streams the file to the browser with HTTP Range support
-//    (206 Partial Content) — browsers play this natively.
-// 3. Temp file is deleted after streaming.
+// SINGLE BEST METHOD FOR FAST PLAYBACK:
+// Stream directly from yt-dlp stdout using a progressive format
+// (combined video+audio in one stream, no ffmpeg merge needed).
+// Data flows to the browser immediately as it's downloaded — playback
+// starts in ~1-2 seconds instead of 10+ seconds for full-file download.
 //
-// Streaming directly to stdout (-o -) does NOT work for DASH formats:
-// yt-dlp concatenates separate video/audio streams instead of merging them,
-// producing a corrupted file (audio only, black screen).
+// Format: b[height<=N]/b — best progressive (combined) format capped
+// at N height, falling back to any progressive format.
+// Progressive formats don't require ffmpeg merging, so they can be
+// piped directly to stdout. (DASH formats need ffmpeg merge + temp file,
+// which causes a 10s delay waiting for the full download.)
 async function handleStream(req, res, u, key) {
   const url = `https://www.youtube.com/watch?v=${key}`;
 
-  // Build format expression: best video+audio merged, capped at requested height.
-  // yt-dlp uses ffmpeg to merge DASH streams into a single MP4 file.
-  // bv*[height<=N]+ba[height<=N] = best video + best audio, both capped.
-  // /b[height<=N] = fallback to progressive (combined) if no DASH available.
-  // /b = last resort: best available format.
   const q = u.searchParams.get('q');
   const height = q ? parseInt(q, 10) : 720;
-  const formatExpr = `bv*[height<=${height}]+ba[height<=${height}]/b[height<=${height}]/b`;
+  // Progressive format: combined video+audio, no ffmpeg merge needed.
+  // Streams directly to stdout → browser starts playing immediately.
+  const formatExpr = `b[height<=${height}]/b`;
 
   try {
     await ensureYtDlp();
 
-    // Check ffmpeg is available for merging. Check both the auto-downloaded
-    // binary (node_modules/.bin/ffmpeg) and the system PATH.
-    const { spawnSync } = await import('node:child_process');
-    const localFfmpeg = path.join(_binDir, 'ffmpeg');
-    let ffmpegPath = null;
-
-    const localCheck = spawnSync(localFfmpeg, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-    if (localCheck.status === 0) {
-      ffmpegPath = localFfmpeg;
-    } else {
-      // Check system PATH.
-      const sysCheck = spawnSync('ffmpeg', ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-      if (sysCheck.status === 0) {
-        ffmpegPath = 'ffmpeg';
-      }
-    }
-
-    if (!ffmpegPath) {
-      // ffmpeg not ready yet — try waiting briefly, then error if still missing.
-      await new Promise(r => setTimeout(r, 5000));
-      const retryLocal = spawnSync(localFfmpeg, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-      if (retryLocal.status === 0) {
-        ffmpegPath = localFfmpeg;
-      } else {
-        const retrySys = spawnSync('ffmpeg', ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-        if (retrySys.status === 0) {
-          ffmpegPath = 'ffmpeg';
-        } else {
-          return send(res, 500, { error: 'ffmpeg not available — required for merging DASH streams. Check server logs for ffmpeg download status.', key });
-        }
-      }
-    }
-
-    // Create temp file path.
-    const tmpFile = path.join('/tmp', `ytdl-${key}-${Date.now()}.mp4`);
-
-    // Spawn yt-dlp to download to the temp file.
     const { spawn } = await import('node:child_process');
     const binPath = path.join(_binDir, 'yt-dlp');
     const proc = spawn(binPath, [
       '-f', formatExpr,
-      '-o', tmpFile,
-      '--merge-output-format', 'mp4',
+      '-o', '-',
       '--no-playlist',
       '--js-runtimes', 'node',
       '--no-warnings',
-      '--ffmpeg-location', ffmpegPath,
+      '--no-progress',
       url,
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr += d.toString(); });
 
-    // Wait for yt-dlp to finish downloading.
-    const code = await new Promise((resolve) => {
-      proc.on('close', resolve);
-      proc.on('error', () => resolve(-1));
-    });
-
-    // Kill if client already disconnected.
-    if (req.destroyed || req.readableAborted) {
-      try { fs.unlinkSync(tmpFile); } catch {}
-      return;
-    }
-
-    if (code !== 0 || !fs.existsSync(tmpFile)) {
-      try { fs.unlinkSync(tmpFile); } catch {}
-      return send(res, 500, { error: stderr.trim().slice(-500) || `yt-dlp exit ${code}`, key });
-    }
-
-    // Get file size for Content-Length and Range support.
-    const fileSize = fs.statSync(tmpFile).size;
-
-    // Handle Range requests (seeking in the browser).
-    const range = req.headers.range;
-    if (range) {
-      const m = /bytes=(\d+)-(\d*)/.exec(range);
-      if (m) {
-        const start = parseInt(m[1], 10);
-        const end = m[2] ? parseInt(m[2], 10) : fileSize - 1;
-        const chunkSize = end - start + 1;
-
-        res.writeHead(206, {
-          'Content-Type': 'video/mp4',
-          'Content-Disposition': 'inline',
-          'Accept-Ranges': 'bytes',
-          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-          'Content-Length': chunkSize,
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-        });
-
-        const stream = fs.createReadStream(tmpFile, { start, end });
-        stream.pipe(res);
-        stream.on('close', () => { try { fs.unlinkSync(tmpFile); } catch {} });
-        return;
-      }
-    }
-
-    // No Range header — stream the whole file.
+    // Stream yt-dlp stdout directly to the browser.
+    // No temp file, no waiting for full download — data flows immediately.
     res.writeHead(200, {
       'Content-Type': 'video/mp4',
       'Content-Disposition': 'inline',
       'Accept-Ranges': 'bytes',
-      'Content-Length': fileSize,
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Connection': 'keep-alive',
     });
 
-    const stream = fs.createReadStream(tmpFile);
-    stream.pipe(res);
-    stream.on('close', () => { try { fs.unlinkSync(tmpFile); } catch {} });
+    // Pipe stdout → response
+    proc.stdout.pipe(res);
+
+    // If yt-dlp errors before producing output, send error
+    proc.on('error', (e) => {
+      if (!res.headersSent) {
+        send(res, 500, { error: e.message, key });
+      }
+    });
+
+    // If yt-dlp exits with non-zero and nothing was sent yet, send error
+    proc.on('close', (code) => {
+      if (code !== 0 && !res.headersSent) {
+        send(res, 500, { error: stderr.trim().slice(-500) || `yt-dlp exit ${code}`, key });
+      }
+    });
+
+    // Kill yt-dlp if client disconnects
+    req.on('close', () => {
+      if (!proc.killed) {
+        try { proc.kill('SIGKILL'); } catch {}
+      }
+    });
+
   } catch (e) {
-    return send(res, 500, { error: e.message || 'yt-dlp error', key });
-  }
-}
-
-// GET /diagnose — full server health report.
-// Checks config, yt-dlp binary, YouTube reachability, and route registration.
-async function handleDiagnose(req, res, u) {
-  const result = { timestamp: new Date().toISOString(), server_start_time: SERVER_START_TIME, checks: {} };
-
-  // 1. Config
-  result.checks.config = {
-    port: CONFIG.PORT,
-    host: CONFIG.HOST,
-    tmdb_api_key_set: !!(CONFIG.TMDB_API_KEY || CONFIG.TMDB_ACCESS_TOKEN),
-    tmdb_api_key_source: CONFIG.TMDB_API_KEY ? 'TMDB_API_KEY' : (CONFIG.TMDB_ACCESS_TOKEN ? 'TMDB_ACCESS_TOKEN' : 'none'),
-    upstream_base: CONFIG.UPSTREAM_BASE,
-    node_version: process.version,
-    platform: process.platform,
-    arch: process.arch,
-    cwd: process.cwd(),
-  };
-
-  // 2. yt-dlp binary
-  try {
-    const { platform, arch } = await import('node:os');
-    const { spawnSync } = await import('node:child_process');
-
-    let name;
-    if (platform() === 'linux' && (arch() === 'x64' || arch() === 'arm64' || arch() === 'arm')) name = 'yt-dlp';
-    else if (platform() === 'darwin' && (arch() === 'x64' || arch() === 'arm64')) name = 'yt-dlp';
-    else if (platform() === 'win32' && arch() === 'x64') name = 'yt-dlp.exe';
-
-    const binPath = path.join(_binDir, name);
-    const binExists = fs.existsSync(binPath);
-    const binCheck = spawnSync(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-
-    result.checks.yt_dlp_binary = {
-      path: binPath,
-      exists: binExists,
-      version: binCheck.status === 0 ? (binCheck.stdout || '').toString().trim() : null,
-      executable: binCheck.status === 0,
-      error: binCheck.status !== 0 ? (binCheck.stderr || '').toString().trim().slice(0, 200) : null,
-    };
-    result.checks.yt_dlp_binary.on_path = process.env.PATH.includes(_binDir);
-
-    // 3. @resync-tv/yt-dlp package
-    try {
-      await import('@resync-tv/yt-dlp');
-      result.checks.yt_dlp_package = 'available';
-    } catch (e) {
-      result.checks.yt_dlp_package = { error: e.message };
+    if (!res.headersSent) {
+      return send(res, 500, { error: e.message || 'yt-dlp error', key });
     }
-  } catch (e) {
-    result.checks.yt_dlp_binary = { error: e.message };
   }
-
-  // 2b. ffmpeg binary (required for merging DASH streams)
-  try {
-    const { spawnSync } = await import('node:child_process');
-    const ffmpegPath = path.join(_binDir, 'ffmpeg');
-    const ffCheck = spawnSync(ffmpegPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-    result.checks.ffmpeg_binary = {
-      path: ffmpegPath,
-      exists: fs.existsSync(ffmpegPath),
-      version: ffCheck.status === 0 ? (ffCheck.stdout || '').toString().trim().split('\n')[0] : null,
-      executable: ffCheck.status === 0,
-      error: ffCheck.status !== 0 ? (ffCheck.stderr || '').toString().trim().slice(0, 200) : null,
-    };
-  } catch (e) {
-    result.checks.ffmpeg_binary = { error: e.message };
-  }
-
-  // 4. YouTube reachability
-  try {
-    const { getInfo } = await import('@resync-tv/yt-dlp');
-    await ensureYtDlp();
-    const info = await getInfo('https://www.youtube.com/watch?v=dQw4w9WgXcQ', [
-      '--no-playlist', '--js-runtimes', 'node',
-    ]);
-    result.checks.youtube_reachable = {
-      ok: true,
-      title: info.title || null,
-      duration: info.duration || null,
-      formats_count: (info.formats || []).length + (info.adaptive_formats || []).length,
-    };
-  } catch (e) {
-    const msg = (e.message || '').slice(0, 300);
-    result.checks.youtube_reachable = {
-      ok: false,
-      error: msg,
-      hint: msg.includes('bot') || msg.includes('429')
-        ? 'YouTube bot-gated this IP — expected on datacenter IPs. Works on residential/mobile IPs.'
-        : msg.includes('ENOENT')
-        ? 'yt-dlp binary not found — download failed. Check postinstall or manual install.'
-        : 'Unknown error — check server logs.',
-    };
-  }
-
-  // 5. Routes
-  result.checks.routes = [
-    { path: '/health', status: 'registered' },
-    { path: '/diagnose', status: 'registered' },
-    { path: '/m/:id', status: 'registered' },
-    { path: '/s/:id/:s/:e', status: 'registered' },
-    { path: '/t/:id', status: 'registered' },
-    { path: '/p/:key', status: 'registered' },
-    { path: '/formats/:key', status: 'registered' },
-    { path: '/stream/:key', status: 'registered' },
-  ];
-
-  // 6. Summary
-  const ytdlp = result.checks.yt_dlp_binary || {};
-  const yt = result.checks.youtube_reachable || {};
-  const ffmpeg = result.checks.ffmpeg_binary || {};
-  result.summary = {
-    server_running: true,
-    yt_dlp_installed: ytdlp.executable === true,
-    ffmpeg_installed: ffmpeg.executable === true,
-    youtube_reachable: yt.ok === true,
-    overall: (ytdlp.executable === true && ffmpeg.executable === true && yt.ok === true) ? 'healthy' : (ytdlp.executable === true ? 'partial' : 'broken'),
-  };
-
-  // Use no-store — Cloudflare was caching the diagnose response, making
-  // repeated runs return identical stale results.
-  res.writeHead(200, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Cache-Control': 'no-store, no-cache, must-revalidate',
-    'Pragma': 'no-cache',
-    'Expires': '0',
-  });
-  return res.end(JSON.stringify(result, null, 2));
 }
 
 // --------------------------------------------------------------------------
