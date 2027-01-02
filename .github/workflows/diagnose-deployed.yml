@@ -79,6 +79,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B diagnose-results
           git add diagnose-results.txt
           git commit --allow-empty -m "diagnose: $TS speed test"
-          git push origin HEAD --force
+          git push origin diagnose-results --force
