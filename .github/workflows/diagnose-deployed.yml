@@ -143,4 +143,4 @@ jobs:
 
           gh issue create \
             --title "Diagnose: $TS (movie=$MOVIE_ID)" \
-            --body "$(cat "$OUTFILE")" \
+            --body-file "$OUTFILE"
